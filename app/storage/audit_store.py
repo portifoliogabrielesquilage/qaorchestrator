@@ -1,0 +1,533 @@
+"""Persistência de auditoria, solicitações de execução e evidências em SQLite."""
+
+import json
+import sqlite3
+import uuid
+from collections.abc import Iterator
+from contextlib import contextmanager
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+
+def utc_now() -> str:
+    return datetime.now(UTC).isoformat()
+
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS audit_events (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    timestamp TEXT NOT NULL,
+    request_id TEXT,
+    operation TEXT,
+    agent TEXT,
+    tool TEXT,
+    requester TEXT,
+    status TEXT,
+    payload TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_audit_request ON audit_events(request_id);
+
+CREATE TABLE IF NOT EXISTS execution_requests (
+    id TEXT PRIMARY KEY,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    requested_by TEXT NOT NULL,
+    justification TEXT NOT NULL,
+    repository_path TEXT NOT NULL,
+    command TEXT NOT NULL,
+    arguments TEXT NOT NULL,
+    argv TEXT NOT NULL,
+    status TEXT NOT NULL,
+    decided_by TEXT,
+    decided_at TEXT,
+    decision_note TEXT,
+    expires_at TEXT,
+    evidence_id TEXT,
+    failure_reason TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_requests_status ON execution_requests(status);
+
+CREATE TABLE IF NOT EXISTS evidences (
+    id TEXT PRIMARY KEY,
+    request_id TEXT NOT NULL REFERENCES execution_requests(id),
+    created_at TEXT NOT NULL,
+    command TEXT NOT NULL,
+    argv TEXT NOT NULL,
+    cwd TEXT NOT NULL,
+    exit_code INTEGER,
+    timed_out INTEGER NOT NULL,
+    duration_seconds REAL NOT NULL,
+    started_at TEXT NOT NULL,
+    finished_at TEXT NOT NULL,
+    stdout TEXT NOT NULL,
+    stderr TEXT NOT NULL,
+    stdout_truncated INTEGER NOT NULL,
+    stderr_truncated INTEGER NOT NULL,
+    stdout_bytes INTEGER NOT NULL,
+    stderr_bytes INTEGER NOT NULL,
+    output_sha256 TEXT NOT NULL,
+    repository_modified INTEGER NOT NULL,
+    repository_changes TEXT NOT NULL,
+    limits TEXT NOT NULL
+);
+"""
+
+_JSON_REQUEST_FIELDS = ("arguments", "argv")
+_JSON_EVIDENCE_FIELDS = ("argv", "repository_changes", "limits")
+_BOOL_EVIDENCE_FIELDS = (
+    "timed_out",
+    "stdout_truncated",
+    "stderr_truncated",
+    "repository_modified",
+)
+
+
+class AuditStore:
+    def __init__(self, db_path: str | Path) -> None:
+        self.db_path = Path(db_path).expanduser()
+        self.db_path.parent.mkdir(parents=True, exist_ok=True)
+        with self._connect() as connection:
+            connection.executescript(SCHEMA)
+
+    @contextmanager
+    def _connect(self) -> Iterator[sqlite3.Connection]:
+        connection = sqlite3.connect(self.db_path, timeout=10)
+        connection.row_factory = sqlite3.Row
+        connection.execute("PRAGMA foreign_keys = ON")
+        try:
+            with connection:
+                yield connection
+        finally:
+            connection.close()
+
+    # Auditoria -----------------------------------------------------------------
+
+    def record_event(self, event: dict[str, Any]) -> None:
+        with self._connect() as connection:
+            connection.execute(
+                """
+                INSERT INTO audit_events
+                    (timestamp, request_id, operation, agent, tool, requester, status, payload)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    event.get("timestamp") or utc_now(),
+                    event.get("request_id"),
+                    event.get("operation"),
+                    event.get("agent"),
+                    event.get("tool"),
+                    event.get("requester"),
+                    event.get("status"),
+                    json.dumps(event, ensure_ascii=False, default=str),
+                ),
+            )
+
+    def list_events(self, request_id: str | None = None, limit: int = 100) -> list[dict[str, Any]]:
+        query = "SELECT payload FROM audit_events"
+        params: tuple[Any, ...] = ()
+        if request_id:
+            query += " WHERE request_id = ?"
+            params = (request_id,)
+        query += " ORDER BY id DESC LIMIT ?"
+        with self._connect() as connection:
+            rows = connection.execute(query, (*params, limit)).fetchall()
+        return [json.loads(row["payload"]) for row in rows]
+
+    # Solicitações de execução ----------------------------------------------------
+
+    def create_request(
+        self,
+        *,
+        requested_by: str,
+        justification: str,
+        repository_path: str,
+        command: str,
+        arguments: list[str],
+        argv: list[str],
+    ) -> dict[str, Any]:
+        request_id = f"EXR-{uuid.uuid4().hex[:12]}"
+        now = utc_now()
+        with self._connect() as connection:
+            connection.execute(
+                """
+                INSERT INTO execution_requests
+                    (id, created_at, updated_at, requested_by, justification,
+                     repository_path, command, arguments, argv, status)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending')
+                """,
+                (
+                    request_id,
+                    now,
+                    now,
+                    requested_by,
+                    justification,
+                    repository_path,
+                    command,
+                    json.dumps(arguments),
+                    json.dumps(argv),
+                ),
+            )
+        request = self.get_request(request_id)
+        assert request is not None
+        return request
+
+    def get_request(self, request_id: str) -> dict[str, Any] | None:
+        with self._connect() as connection:
+            row = connection.execute(
+                "SELECT * FROM execution_requests WHERE id = ?", (request_id,)
+            ).fetchone()
+        return self._request_row(row) if row else None
+
+    def list_requests(self, status: str | None = None, limit: int = 50) -> list[dict[str, Any]]:
+        query = "SELECT * FROM execution_requests"
+        params: tuple[Any, ...] = ()
+        if status:
+            query += " WHERE status = ?"
+            params = (status,)
+        query += " ORDER BY created_at DESC LIMIT ?"
+        with self._connect() as connection:
+            rows = connection.execute(query, (*params, limit)).fetchall()
+        return [self._request_row(row) for row in rows]
+
+    def transition_request(
+        self,
+        request_id: str,
+        from_statuses: tuple[str, ...],
+        to_status: str,
+        **fields: Any,
+    ) -> bool:
+        """Muda o status de forma atômica; retorna False se o status atual não permitir."""
+        allowed = {"decided_by", "decided_at", "decision_note", "expires_at", "evidence_id", "failure_reason"}
+        unknown = set(fields) - allowed
+        if unknown:
+            raise ValueError(f"Campos não permitidos: {sorted(unknown)}")
+        assignments = ", ".join(f"{name} = ?" for name in fields)
+        set_clause = "status = ?, updated_at = ?" + (f", {assignments}" if assignments else "")
+        placeholders = ", ".join("?" for _ in from_statuses)
+        with self._connect() as connection:
+            cursor = connection.execute(
+                f"UPDATE execution_requests SET {set_clause} "
+                f"WHERE id = ? AND status IN ({placeholders})",
+                (to_status, utc_now(), *fields.values(), request_id, *from_statuses),
+            )
+        return cursor.rowcount == 1
+
+    @staticmethod
+    def _request_row(row: sqlite3.Row) -> dict[str, Any]:
+        data = dict(row)
+        for name in _JSON_REQUEST_FIELDS:
+            data[name] = json.loads(data[name])
+        return data
+
+    # Evidências ------------------------------------------------------------------
+
+    def save_evidence(self, evidence: dict[str, Any]) -> None:
+        data = dict(evidence)
+        for name in _JSON_EVIDENCE_FIELDS:
+            data[name] = json.dumps(data[name], ensure_ascii=False)
+        for name in _BOOL_EVIDENCE_FIELDS:
+            data[name] = int(bool(data[name]))
+        columns = ", ".join(data)
+        placeholders = ", ".join(f":{name}" for name in data)
+        with self._connect() as connection:
+            connection.execute(
+                f"INSERT INTO evidences ({columns}) VALUES ({placeholders})", data
+            )
+
+    def get_evidence(self, evidence_id: str) -> dict[str, Any] | None:
+        with self._connect() as connection:
+            row = connection.execute(
+                "SELECT * FROM evidences WHERE id = ?", (evidence_id,)
+            ).fetchone()
+        if not row:
+            return None
+        data = dict(row)
+        for name in _JSON_EVIDENCE_FIELDS:
+            data[name] = json.loads(data[name])
+        for name in _BOOL_EVIDENCE_FIELDS:
+            data[name] = bool(data[name])
+        return data
+
+
+# Sessões de QA (Fase 4) ----------------------------------------------------------
+
+QA_RUN_SCHEMA = """
+CREATE TABLE IF NOT EXISTS qa_runs (
+    id TEXT PRIMARY KEY,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    state TEXT NOT NULL,
+    repository_path TEXT NOT NULL,
+    project_name TEXT NOT NULL,
+    objective TEXT NOT NULL,
+    requested_by TEXT NOT NULL,
+    options TEXT NOT NULL,
+    inventory_summary TEXT,
+    plan TEXT NOT NULL DEFAULT '[]',
+    approval_ids TEXT NOT NULL DEFAULT '[]',
+    evidence_ids TEXT NOT NULL DEFAULT '[]',
+    context_analysis TEXT,
+    context_analysis_error TEXT,
+    quality_gate TEXT,
+    final_analysis TEXT,
+    error TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_qa_runs_state ON qa_runs(state);
+
+CREATE TABLE IF NOT EXISTS qa_run_steps (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    run_id TEXT NOT NULL REFERENCES qa_runs(id),
+    timestamp TEXT NOT NULL,
+    from_state TEXT,
+    to_state TEXT NOT NULL,
+    request_id TEXT,
+    detail TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_qa_run_steps_run ON qa_run_steps(run_id);
+"""
+
+_JSON_RUN_FIELDS = (
+    "options",
+    "inventory_summary",
+    "plan",
+    "approval_ids",
+    "evidence_ids",
+    "quality_gate",
+    "final_analysis",
+)
+_UPDATABLE_RUN_FIELDS = {
+    "inventory_summary",
+    "plan",
+    "approval_ids",
+    "evidence_ids",
+    "context_analysis",
+    "context_analysis_error",
+    "quality_gate",
+    "final_analysis",
+    "error",
+}
+
+
+class QARunStore(AuditStore):
+    """Sessões de QA e o histórico de transições, no mesmo banco da auditoria."""
+
+    def __init__(self, db_path: str | Path) -> None:
+        super().__init__(db_path)
+        with self._connect() as connection:
+            connection.executescript(QA_RUN_SCHEMA)
+
+    def create_run(
+        self,
+        *,
+        repository_path: str,
+        project_name: str,
+        objective: str,
+        requested_by: str,
+        options: dict[str, Any],
+        request_id: str | None,
+    ) -> dict[str, Any]:
+        run_id = f"RUN-{uuid.uuid4().hex[:12]}"
+        now = utc_now()
+        with self._connect() as connection:
+            connection.execute(
+                """
+                INSERT INTO qa_runs
+                    (id, created_at, updated_at, state, repository_path, project_name,
+                     objective, requested_by, options)
+                VALUES (?, ?, ?, 'created', ?, ?, ?, ?, ?)
+                """,
+                (run_id, now, now, repository_path, project_name, objective, requested_by,
+                 json.dumps(options, ensure_ascii=False)),
+            )
+            connection.execute(
+                "INSERT INTO qa_run_steps (run_id, timestamp, from_state, to_state, request_id, detail) "
+                "VALUES (?, ?, NULL, 'created', ?, '{}')",
+                (run_id, now, request_id),
+            )
+        run = self.get_run(run_id)
+        assert run is not None
+        return run
+
+    def get_run(self, run_id: str) -> dict[str, Any] | None:
+        with self._connect() as connection:
+            row = connection.execute("SELECT * FROM qa_runs WHERE id = ?", (run_id,)).fetchone()
+        if not row:
+            return None
+        data = dict(row)
+        for name in _JSON_RUN_FIELDS:
+            if data[name] is not None:
+                data[name] = json.loads(data[name])
+        return data
+
+    def list_runs(self, limit: int = 50) -> list[dict[str, Any]]:
+        with self._connect() as connection:
+            rows = connection.execute(
+                "SELECT id FROM qa_runs ORDER BY created_at DESC LIMIT ?", (limit,)
+            ).fetchall()
+        return [run for row in rows if (run := self.get_run(row["id"]))]
+
+    def transition_run(
+        self,
+        run_id: str,
+        from_state: str,
+        to_state: str,
+        *,
+        request_id: str | None,
+        detail: dict[str, Any] | None = None,
+        **fields: Any,
+    ) -> bool:
+        """Muda o estado atomicamente e registra a transição; False se o estado mudou."""
+        unknown = set(fields) - _UPDATABLE_RUN_FIELDS
+        if unknown:
+            raise ValueError(f"Campos não permitidos: {sorted(unknown)}")
+        values = [
+            json.dumps(value, ensure_ascii=False) if name in _JSON_RUN_FIELDS else value
+            for name, value in fields.items()
+        ]
+        assignments = "".join(f", {name} = ?" for name in fields)
+        now = utc_now()
+        with self._connect() as connection:
+            cursor = connection.execute(
+                f"UPDATE qa_runs SET state = ?, updated_at = ?{assignments} WHERE id = ? AND state = ?",
+                (to_state, now, *values, run_id, from_state),
+            )
+            if cursor.rowcount != 1:
+                return False
+            connection.execute(
+                "INSERT INTO qa_run_steps (run_id, timestamp, from_state, to_state, request_id, detail) "
+                "VALUES (?, ?, ?, ?, ?, ?)",
+                (run_id, now, from_state, to_state, request_id,
+                 json.dumps(detail or {}, ensure_ascii=False, default=str)),
+            )
+        return True
+
+    def list_steps(self, run_id: str) -> list[dict[str, Any]]:
+        with self._connect() as connection:
+            rows = connection.execute(
+                "SELECT * FROM qa_run_steps WHERE run_id = ? ORDER BY id", (run_id,)
+            ).fetchall()
+        return [{**dict(row), "detail": json.loads(row["detail"])} for row in rows]
+
+
+# Desenhos de teste (Fase 5) -------------------------------------------------------
+
+TEST_DESIGN_SCHEMA = """
+CREATE TABLE IF NOT EXISTS test_designs (
+    id TEXT PRIMARY KEY,
+    created_at TEXT NOT NULL,
+    repository_path TEXT NOT NULL,
+    requested_by TEXT NOT NULL,
+    status TEXT NOT NULL,
+    payload TEXT NOT NULL
+);
+"""
+
+
+class TestDesignStore(AuditStore):
+    """Desenhos de teste gerados pelo Test Designer, no mesmo banco da auditoria."""
+
+    __test__ = False
+
+    def __init__(self, db_path: str | Path) -> None:
+        super().__init__(db_path)
+        with self._connect() as connection:
+            connection.executescript(TEST_DESIGN_SCHEMA)
+
+    def save_design(self, design: dict[str, Any]) -> None:
+        design.setdefault("created_at", utc_now())
+        with self._connect() as connection:
+            connection.execute(
+                "INSERT INTO test_designs (id, created_at, repository_path, requested_by, status, payload) "
+                "VALUES (?, ?, ?, ?, ?, ?)",
+                (
+                    design["id"],
+                    design["created_at"],
+                    design["repository_path"],
+                    design["requested_by"],
+                    design["status"],
+                    json.dumps(design, ensure_ascii=False),
+                ),
+            )
+
+    def get_design(self, design_id: str) -> dict[str, Any] | None:
+        with self._connect() as connection:
+            row = connection.execute(
+                "SELECT payload FROM test_designs WHERE id = ?", (design_id,)
+            ).fetchone()
+        return json.loads(row["payload"]) if row else None
+
+    def list_designs(self, limit: int = 50) -> list[dict[str, Any]]:
+        with self._connect() as connection:
+            rows = connection.execute(
+                "SELECT id, created_at, repository_path, requested_by, status, payload "
+                "FROM test_designs ORDER BY created_at DESC LIMIT ?",
+                (limit,),
+            ).fetchall()
+        return [
+            {
+                "id": row["id"],
+                "created_at": row["created_at"],
+                "repository_path": row["repository_path"],
+                "requested_by": row["requested_by"],
+                "status": row["status"],
+                "summary": json.loads(row["payload"])["summary"],
+            }
+            for row in rows
+        ]
+
+
+# Propostas de automação (Fase 6) ----------------------------------------------------
+
+AUTOMATION_SCHEMA = """
+CREATE TABLE IF NOT EXISTS automation_proposals (
+    id TEXT PRIMARY KEY,
+    created_at TEXT NOT NULL,
+    design_id TEXT NOT NULL,
+    requested_by TEXT NOT NULL,
+    status TEXT NOT NULL,
+    payload TEXT NOT NULL
+);
+"""
+
+
+class AutomationProposalStore(TestDesignStore):
+    """Propostas de testes automatizados (diffs), junto dos desenhos de teste."""
+
+    def __init__(self, db_path: str | Path) -> None:
+        super().__init__(db_path)
+        with self._connect() as connection:
+            connection.executescript(AUTOMATION_SCHEMA)
+
+    def save_proposal(self, proposal: dict[str, Any]) -> None:
+        proposal.setdefault("created_at", utc_now())
+        with self._connect() as connection:
+            connection.execute(
+                "INSERT INTO automation_proposals (id, created_at, design_id, requested_by, status, payload) "
+                "VALUES (?, ?, ?, ?, ?, ?)",
+                (
+                    proposal["id"],
+                    proposal["created_at"],
+                    proposal["design_id"],
+                    proposal["requested_by"],
+                    proposal["status"],
+                    json.dumps(proposal, ensure_ascii=False),
+                ),
+            )
+
+    def get_proposal(self, proposal_id: str) -> dict[str, Any] | None:
+        with self._connect() as connection:
+            row = connection.execute(
+                "SELECT payload FROM automation_proposals WHERE id = ?", (proposal_id,)
+            ).fetchone()
+        return json.loads(row["payload"]) if row else None
+
+    def list_proposals(self, limit: int = 50) -> list[dict[str, Any]]:
+        with self._connect() as connection:
+            rows = connection.execute(
+                "SELECT payload FROM automation_proposals ORDER BY created_at DESC LIMIT ?", (limit,)
+            ).fetchall()
+        return [
+            {k: p[k] for k in ("id", "created_at", "design_id", "requested_by", "status", "framework", "summary")}
+            for p in (json.loads(row["payload"]) for row in rows)
+        ]

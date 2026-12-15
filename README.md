@@ -1,0 +1,169 @@
+# QA Agent Ecosystem
+
+Ecossistema de agentes de **Quality Assurance** que roda **localmente**:
+analisa repositórios, desenha casos de teste, propõe testes automatizados e
+executa verificações sob **aprovação humana**. Toda conclusão precisa ser
+sustentada por uma evidência rastreável.
+
+Feito com **FastAPI**, usando modelos locais via **Ollama**. Por padrão é o
+`qwen3:4b-instruct`, que roda em CPU. Nenhum código sai da sua máquina.
+
+> Status: **Fases 1 a 6 concluídas**, com 126 testes automatizados passando.
+> Projeto em desenvolvimento ativo.
+
+---
+
+## Por que este projeto
+
+LLMs ajudam em QA, mas também inventam funcionalidades, afirmam ter executado
+testes que nunca rodaram e sugerem comandos perigosos. Este projeto parte do
+princípio oposto:
+
+- **Nada é executado sem aprovação humana.** Comandos passam por uma
+  allowlist, precisam de um token de aprovação de uso único e rodam em um
+  processo isolado com limites de tempo, memória e saída.
+- **Fato é diferente de hipótese.** O agente classifica cada afirmação como
+  fato observado, hipótese, informação ausente ou recomendação. Resultados de
+  execução só podem ser citados com um identificador de evidência
+  (`EV-…`) gerado pelo sistema.
+- **Vereditos são determinísticos.** O Quality Gate (PASS / FAIL /
+  INCONCLUSIVE) é calculado por regras, não pelo modelo.
+- **Código gerado é proposta, não escrita.** Testes automatizados chegam como
+  um diff para você revisar e aplicar com `git apply`.
+- **Segredos não vazam.** Arquivos sensíveis são ignorados, credenciais são
+  mascaradas e o conteúdo do repositório é tratado como dado não confiável.
+
+## O que ele faz
+
+| Agente / módulo | O que entrega |
+|---|---|
+| **QA Analyst** | Análise de qualidade de um contexto ou de um repositório inteiro: problemas, riscos, cenários e lacunas |
+| **Inspeção de repositório** | Inventário somente leitura, restrito a diretórios autorizados, com redação de segredos |
+| **Execução controlada** | Roda comandos de teste aprovados e guarda a saída como evidência em SQLite |
+| **QA Orchestrator** | Sessão de QA completa: inspeção → plano → aprovação → execução → Quality Gate → relatório |
+| **Test Designer** | Casos de teste estruturados (JSON Schema) a partir do código, com cobertura e lacunas; exporta JSON e Markdown |
+| **Automation Engineer** | Converte casos escolhidos por você em testes Pytest ou Playwright, com validação estática, entregues como diff |
+
+## Fluxo
+
+```text
+repositório ──► inspeção segura ──► QA Analyst ──► plano de verificação
+                                                        │
+                                          humano aprova │ (token)
+                                                        ▼
+                         execução isolada ──► evidências EV-… ──► Quality Gate
+                                                                      │
+                                                                      ▼
+                                                              relatório final
+
+código ──► Test Designer ──► casos TC-… ──► humano escolhe ──► Automation Engineer
+                                                                      │
+                                                                      ▼
+                                                      diff ──► git apply (humano)
+```
+
+## Começando
+
+**Pré-requisitos:** Python 3.11 ou superior e [Ollama](https://ollama.com)
+com o modelo baixado.
+
+```bash
+ollama pull qwen3:4b-instruct
+
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -r requirements.txt     # ou requirements.lock para o ambiente validado
+cp .env.example .env                # ajuste REPOSITORY_ALLOWED_ROOTS e APPROVAL_TOKEN
+python -m app.main
+```
+
+A documentação interativa fica em `http://<API_HOST>:<API_PORT>/docs`.
+
+### Exemplo: sessão de QA
+
+```bash
+# 1. Inicia a sessão (o repositório precisa estar em REPOSITORY_ALLOWED_ROOTS)
+curl -s -X POST http://127.0.0.1:8000/qa-runs \
+  -H 'Content-Type: application/json' \
+  -d '{"repository_path": "/caminho/do/repo", "project_name": "meu-projeto",
+       "objective": "avaliar a qualidade", "requested_by": "voce"}'
+
+# 2. Aprova a execução proposta (passo humano)
+curl -s -X POST http://127.0.0.1:8000/executions/requests/<EXR-id>/approve \
+  -H "X-Approval-Token: $APPROVAL_TOKEN" -H 'Content-Type: application/json' \
+  -d '{"decided_by": "voce"}'
+
+# 3. Avança a sessão e lê o relatório
+curl -s -X POST http://127.0.0.1:8000/qa-runs/<RUN-id>/advance
+curl -s http://127.0.0.1:8000/qa-runs/<RUN-id>/report
+```
+
+Mais exemplos, incluindo Test Designer e Automation Engineer, estão em
+[docs/06-api-e-operacao.md](docs/06-api-e-operacao.md).
+
+## Endpoints principais
+
+| Área | Endpoints |
+|---|---|
+| Sistema | `GET /health`, `GET /metrics`, `GET /docs` |
+| Análise | `POST /agents/qa-analyst/run`, `POST /repositories/inspect`, `POST /repositories/analyze` |
+| Execução | `POST /executions/requests`, `…/{id}/approve\|reject\|run`, `GET /evidences/{id}` |
+| Sessões de QA | `POST /qa-runs`, `POST /qa-runs/{id}/advance`, `GET /qa-runs/{id}/report` |
+| Casos de teste | `POST /test-designs`, `GET /test-designs/{id}/export?format=markdown\|json` |
+| Automação | `POST /automation-proposals`, `GET /automation-proposals/{id}/diff` |
+
+## Estrutura
+
+```text
+app/
+├── agents/          # QA Analyst, Test Designer, Automation Engineer (prompts e schemas)
+├── api/             # rotas FastAPI por domínio
+├── automation/      # validação estática (AST), montagem de arquivos e diffs
+├── core/            # configuração, cliente Ollama, auditoria, métricas
+├── execution/       # política de comandos, aprovações, executor isolado, evidências
+├── orchestration/   # orquestrador, planejador e Quality Gate
+├── repositories/    # inspeção segura e redação de segredos
+├── storage/         # persistência SQLite
+└── test_design/     # extração de unidades, geração e exportação de casos
+docs/                # arquitetura, decisões, governança e registro de cada fase
+tests/               # suíte automatizada (não depende de modelo real)
+```
+
+## Testes
+
+```bash
+pytest -q
+```
+
+A suíte usa um modelo simulado e um banco temporário, então roda sem Ollama.
+
+## Roadmap
+
+- [x] **1–2**: API, agente QA Analyst e inspeção segura de repositórios
+- [x] **3**: execução controlada com aprovação humana e evidências
+- [x] **4**: orquestrador de sessões de QA e Quality Gate determinístico
+- [x] **5**: Test Designer
+- [x] **6**: Automation Engineer
+- [ ] **7**: Security Tester e Bug Investigator
+- [ ] **8**: QA Reviewer
+- [ ] **9**: orquestração multiagente (LangGraph) com interdependência entre agentes
+- [ ] **10**: memória e integrações
+- [ ] Suporte a outros provedores (Anthropic, OpenAI, Gemini) além do Ollama
+
+## Documentação
+
+A documentação completa, com arquitetura, decisões técnicas, governança e
+segurança e o registro de cada fase, está em [docs/README.md](docs/README.md).
+
+## Limitações conhecidas
+
+- Com um modelo de 4B em CPU, cada chamada leva de 10 s a vários minutos, e a
+  qualidade dos casos e testes gerados varia. A revisão humana é parte do
+  fluxo, não um opcional.
+- A extração de unidades testáveis cobre apenas código Python.
+- Testes Playwright cobrem endpoints (API de requisições), não interface com
+  navegador.
+
+## Licença
+
+Distribuído sob a licença MIT. Veja [LICENSE](LICENSE).

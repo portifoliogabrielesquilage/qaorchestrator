@@ -1,0 +1,65 @@
+"""Instâncias compartilhadas da Fase 3, construídas a partir da configuração."""
+
+from app.core.audit import audit_log
+from app.core.config import settings
+from app.execution.approvals import ApprovalService
+from app.execution.executor import CommandExecutor, ExecutionLimits
+from app.execution.policy import CommandExecutionPolicy
+from app.repositories.inspector import RepositoryInspector
+from app.orchestration.orchestrator import QAOrchestrator
+from app.orchestration.planner import VerificationPlanner
+from app.orchestration.quality_gate import QualityGateEvaluator
+from app.automation.service import AutomationService
+from app.storage.audit_store import AutomationProposalStore, QARunStore, TestDesignStore
+from app.test_design.service import TestDesignService
+
+
+def build_approval_service(inspector: RepositoryInspector) -> ApprovalService:
+    store = QARunStore(settings.AUDIT_DB_PATH)
+    audit_log.attach_store(store)
+    executor = CommandExecutor(
+        ExecutionLimits(
+            timeout_seconds=settings.EXECUTION_TIMEOUT_SECONDS,
+            max_output_bytes=settings.EXECUTION_MAX_OUTPUT_BYTES,
+            max_memory_mb=settings.EXECUTION_MAX_MEMORY_MB,
+            max_cpu_seconds=settings.EXECUTION_MAX_CPU_SECONDS,
+            max_file_size_mb=settings.EXECUTION_MAX_FILE_SIZE_MB,
+            max_concurrency=settings.EXECUTION_MAX_CONCURRENCY,
+        )
+    )
+    return ApprovalService(
+        store=store,
+        policy=CommandExecutionPolicy(),
+        inspector=inspector,
+        executor=executor,
+        audit=audit_log,
+        approval_ttl_seconds=settings.APPROVAL_TTL_SECONDS,
+    )
+
+
+def build_orchestrator(approvals: ApprovalService) -> QAOrchestrator:
+    assert isinstance(approvals.store, QARunStore)
+    return QAOrchestrator(
+        store=approvals.store,
+        inspector=approvals.inspector,
+        approvals=approvals,
+        planner=VerificationPlanner(approvals.policy),
+        gate=QualityGateEvaluator(),
+        audit=audit_log,
+    )
+
+
+def build_test_design_service(approvals: ApprovalService) -> TestDesignService:
+    return TestDesignService(
+        store=TestDesignStore(approvals.store.db_path),
+        inspector=approvals.inspector,
+        audit=audit_log,
+    )
+
+
+def build_automation_service(approvals: ApprovalService) -> AutomationService:
+    return AutomationService(
+        store=AutomationProposalStore(approvals.store.db_path),
+        inspector=approvals.inspector,
+        audit=audit_log,
+    )

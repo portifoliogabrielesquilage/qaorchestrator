@@ -1,0 +1,48 @@
+from functools import lru_cache
+
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    APP_NAME: str = "QA Agent Ecosystem"
+    APP_VERSION: str = "0.1.0"
+
+    OLLAMA_BASE_URL: str = "http://127.0.0.1:11434"
+    OLLAMA_MODEL: str = "qwen3:4b-instruct"
+    OLLAMA_TIMEOUT_SECONDS: float = 240.0
+    OLLAMA_HEALTH_TIMEOUT_SECONDS: float = 5.0
+    OLLAMA_THINK: bool = False
+    OLLAMA_MAX_OUTPUT_TOKENS: int = 1200
+
+    API_HOST: str = "127.0.0.1"
+    API_PORT: int = 8000
+    REPOSITORY_ALLOWED_ROOTS: str = ""
+
+    # Persistência (Fase 3)
+    AUDIT_DB_PATH: str = "data/qa_orchestrator.db"
+
+    # Aprovação humana: sem token configurado, nenhuma aprovação é aceita.
+    APPROVAL_TOKEN: str = ""
+    APPROVAL_TTL_SECONDS: int = 900
+
+    # Limites de execução de comandos
+    EXECUTION_TIMEOUT_SECONDS: float = 300.0
+    EXECUTION_MAX_OUTPUT_BYTES: int = 64_000
+    EXECUTION_MAX_MEMORY_MB: int = 1024
+    EXECUTION_MAX_CPU_SECONDS: int = 300
+    EXECUTION_MAX_FILE_SIZE_MB: int = 50
+    EXECUTION_MAX_CONCURRENCY: int = 1
+
+    model_config = SettingsConfigDict(
+        env_file=".env",
+        env_file_encoding="utf-8",
+        extra="ignore",
+    )
+
+
+@lru_cache
+def get_settings() -> Settings:
+    return Settings()
+
+
+settings = get_settings()

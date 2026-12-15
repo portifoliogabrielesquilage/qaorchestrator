@@ -1,0 +1,157 @@
+# Registro de evolução
+
+## 2026-12-15 — Fase 1 validada
+
+- Criada a aplicação FastAPI.
+- Criado o cliente Ollama assíncrono.
+- Criado o agente `qa-analyst`.
+- Criados testes unitários e de API.
+- Validada a comunicação real com Ollama.
+- Ajustado o modelo de trabalho para `qwen3:4b-instruct`.
+- Desativado o modo de raciocínio padrão.
+- Adicionadas regras para fatos, hipóteses, lacunas e recomendações.
+- Adicionado contrato estruturado Pydantic para as seis seções da análise.
+- Adicionados logs JSON e auditoria mínima em memória.
+- Adicionado endpoint `/metrics` com contadores e duração média.
+- Criado `requirements.lock` com versões testadas.
+- Confirmada a execução de 6 testes automatizados.
+
+## Fase 1 encerrada
+
+Os critérios técnicos definidos para a primeira fase foram concluídos. O
+próximo trabalho pertence à Fase 2: inspeção segura de repositórios.
+
+## Início da Fase 2
+
+- Criado `RepositoryInspector` somente leitura.
+- Criada allowlist por `REPOSITORY_ALLOWED_ROOTS`.
+- Adicionado `POST /repositories/inspect`.
+- Adicionada exclusão de segredos, chaves e diretórios gerados.
+- Adicionados testes de allowlist e inventário seguro.
+- Suíte passou a ter 8 testes.
+- Validado inventário real do projeto local.
+- Refinada a exclusão de `.pytest_cache`, `dist`, `build`, `.mypy_cache` e `.tox`.
+- Implementada leitura controlada com redação de segredos.
+- Implementados metadados Git por leitura direta, sem subprocessos.
+- Adicionado `POST /repositories/analyze` com integração ao `QAAnalyst`.
+- Integrada a auditoria do endpoint de inspeção.
+- Adicionado teste de integração do endpoint `/repositories/analyze`.
+- Suíte passou a ter 11 testes.
+- Adicionada análise em lotes com consolidação final para repositórios maiores.
+- Consolidação final passou a usar uma chamada de 1200 tokens por padrão para
+  reduzir falhas; o modo opcional de 2 ou 3 blocos de 800 tokens evita respostas
+  longas em uma única chamada.
+- Análise intermediária reduzida para 300 tokens e conteúdo padrão para 2.000
+  bytes devido ao tempo de inferência em CPU.
+- Validada análise real do repositório com conteúdo controlado, consolidação em
+  lotes e resposta estruturada completa sem truncamento.
+- Suíte passou a ter 14 testes.
+
+## Correção do prompt do QAAnalyst (2026-12-15)
+
+- Removida a regra feita para o exemplo de login ("use somente as três
+  funcionalidades informadas" e "para recuperação de senha, não presuma
+  e-mail..."), que podia distorcer análises de outros projetos. Substituída por
+  regra genérica: usar só funcionalidades, componentes e arquivos informados no
+  contexto, sem presumir canais, mecanismos, formatos ou tecnologias.
+- Teste garante que o prompt não contém regras específicas do exemplo.
+  Suíte com 123 testes.
+
+## Fase 6 — Automation Engineer (2026-12-15)
+
+- Agente `AutomationEngineer` (um teste por caso, JSON Schema com `imports` e
+  `test_code`) e validação estática em `app/automation/codegen.py`.
+- `AutomationProposalStore` (tabela `automation_proposals`) e endpoints
+  `/automation-proposals`, com diff aplicável por `git apply`.
+- Contexto do construtor da classe para métodos (corrigiu um construtor
+  inventado na validação real) e modelo de código Playwright no prompt
+  (corrigiu `async def` e `BASE_URL` ignorado).
+- Rejeições guardam `raw_excerpt` da resposta do modelo.
+- Validação real: 3 de 4 testes Pytest passam numa cópia; teste Playwright
+  gerado corretamente. Suíte com 122 testes.
+
+## Fase 5 — Test Designer (2026-12-15)
+
+- Extração de unidades testáveis por AST (`app/test_design/units.py`), com
+  referência a testes existentes e priorização de unidades sem teste.
+- Agente `TestDesigner` com saída restrita por JSON Schema; `OllamaClient.chat`
+  ganhou `response_schema` (parâmetro `format` do Ollama).
+- Validação determinística, numeração `TC-…`, cobertura por unidade e lacunas.
+- `TestDesignStore` (tabela `test_designs`) e endpoints `/test-designs` com
+  exportação JSON e Markdown.
+- Primeira fase a enviar código de implementação (redigido) ao modelo local.
+- Geração real validada; suíte passou a ter 96 testes.
+- Correções após o teste do usuário: módulos renomeados para
+  `case_designs.py`/`case_designer.py` (o prefixo `test_` os fazia passar por
+  testes), `testpaths = tests` no `pytest.ini`, limite de saída do lote para
+  2.000 tokens e aproveitamento de casos completos em respostas cortadas
+  (`batch_warnings`). Suíte com 99 testes.
+- Modo `per_type` no Test Designer: uma chamada por unidade e tipo, com até
+  1.200 tokens por resposta, um único tipo por chamada e ao menos 1 caso
+  exigido pelo schema (com lista vazia permitida, o modelo deixava negativos e
+  borda vazios). Registro por chamada em `generation_calls`. Suíte com 102
+  testes.
+
+## Fase 4 — Orquestrador de QA e Quality Gate (2026-12-15)
+
+- Criados `QARunStore` (tabelas `qa_runs` e `qa_run_steps`),
+  `VerificationPlanner`, `QualityGateEvaluator` e `QAOrchestrator`.
+- Adicionados `POST /qa-runs`, `GET /qa-runs`, `GET /qa-runs/{id}`,
+  `POST /qa-runs/{id}/advance` e `GET /qa-runs/{id}/report`.
+- Análise de evidências extraída para `app/execution/evidence_analysis.py`,
+  compartilhada entre `/executions/analyze` e o orquestrador.
+- `ApprovalService.expire_if_due` marca aprovações vencidas antes da execução.
+- Estado terminal adicional `failed` para erros internos da sessão.
+- Roteiro renumerado: Test Designer passou a ser a Fase 5.
+- Sessão real validada ponta a ponta com PASS e citações completas.
+- Suíte passou a ter 82 testes.
+- Limite da análise de contexto aumentado de 600 para 1.200 tokens após uma
+  resposta real ser truncada.
+- Inventário passou a informar arquivos ignorados por motivo
+  (`skipped_breakdown`) e a sessão inclui uma nota de que não indicam falha;
+  o modelo tratava a contagem sem explicação como risco.
+- Suíte passou a ter 83 testes.
+
+## Fase 3 — Execução controlada de testes (2026-12-15)
+
+- Criados `CommandExecutionPolicy`, `AuditStore` (SQLite), `ApprovalService` e
+  `CommandExecutor`.
+- Adicionados endpoints `/executions/policy`, `/executions/requests` (criar,
+  listar, consultar, aprovar, rejeitar, executar), `/evidences/{id}` e
+  `/executions/analyze`.
+- Aprovação humana por `APPROVAL_TOKEN`, de uso único, com prazo de validade;
+  bloqueada por padrão.
+- `AuditLog` passou a persistir eventos em SQLite.
+- `QAAnalysisStructured` ganhou `evidence_references`; prompt do `QAAnalyst`
+  passou a aceitar fatos de execução apenas com citação de evidência.
+- Análise de evidências com `execution_facts` determinísticos e verificação de
+  citações; o objetivo enviado ao modelo traz as linhas de citação prontas
+  após a validação real mostrar que o modelo não citava apenas com a regra.
+- Roteiro renumerado: Test Designer passou a ser a Fase 4.
+- Validação ponta a ponta com a API real e o Ollama; nenhum arquivo alterado.
+- Suíte passou a ter 58 testes.
+
+## Revisão da documentação e correções (2026-12-15)
+
+- Ampliada a redação de segredos: chaves com prefixo (`OPENAI_API_KEY`,
+  `AWS_SECRET_ACCESS_KEY`), JSON/YAML com aspas, credenciais em URLs, blocos
+  PEM e formatos conhecidos de tokens; valores numéricos e booleanos preservados.
+- `.env.*` (exceto modelos como `.env.example`), `.envrc`, `.netrc`, `.pgpass`,
+  `.npmrc`, `.pypirc`, `.htpasswd` e keystores passaram a ser sensíveis.
+- `/repositories/analyze` passou a tratar falhas de leitura (`400`) e a
+  verificar o Ollama antes da análise (`503`), com auditoria e métricas.
+- `API_HOST` e `API_PORT` passaram a ter efeito via `python -m app.main`.
+- Modelo padrão em `config.py` e `.env.example` alterado para
+  `qwen3:4b-instruct`.
+- Documentação atualizada: estado atual, arquitetura, governança com status
+  por regra, README e documento de contexto marcado como histórico.
+- Suíte passou a ter 30 testes.
+
+## Escopo ampliado da Fase 2
+
+Foram incluídos como critérios formais de conclusão:
+
+- leitura controlada de documentação, configurações e testes;
+- metadados Git somente leitura;
+- integração do inventário com o `QAAnalyst`;
+- auditoria do endpoint de inspeção.

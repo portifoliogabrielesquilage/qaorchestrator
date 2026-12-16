@@ -10,6 +10,7 @@ from app.agents.qa_analyst import qa_analyst
 from app.api import executions as executions_api
 from app.api import runs as runs_api
 from app.api import automation as automation_api
+from app.api import bug_investigations as bug_investigations_api
 from app.api import case_designs as case_designs_api
 from app.core.audit import audit_log
 from app.core.config import settings
@@ -18,6 +19,7 @@ from app.core.ollama import OllamaError, ollama_client
 from app.execution.container import (
     build_approval_service,
     build_automation_service,
+    build_bug_investigation_service,
     build_orchestrator,
     build_test_design_service,
 )
@@ -46,6 +48,8 @@ app.include_router(runs_api.router)
 automation_api.service = build_automation_service(executions_api.approval_service)
 app.include_router(case_designs_api.router)
 app.include_router(automation_api.router)
+bug_investigations_api.service = build_bug_investigation_service(executions_api.approval_service)
+app.include_router(bug_investigations_api.router)
 
 
 class QAAnalysisRequest(BaseModel):

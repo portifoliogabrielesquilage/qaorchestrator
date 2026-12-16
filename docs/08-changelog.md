@@ -186,3 +186,15 @@ Foram incluídos como critérios formais de conclusão:
   (`pytest`, módulos da biblioteca padrão como `io`, e o próprio símbolo
   testado) e normaliza import escrito só como nome de módulo (`"pytest"`).
 - Suíte: 142 testes.
+
+## 2026-12-16 — Fase 7: Bug Investigator
+
+- Criado `POST /bug-investigations`: o QA relata a falha (descrição, saída de
+  teste, log); o sistema localiza o código, coleta trechos numerados e o
+  histórico Git (somente leitura) e gera relatório em sete seções.
+- Checagem determinística de citações `[código: arquivo:linha]` e
+  `[commit: hash]`.
+- Validação real no `eclipsee_backend`: após corrigir a localização (rota exata
+  vence parametrizada; trecho do símbolo a partir da definição), o relatório
+  apontou o trecho certo da falha de importação.
+- Suíte: 156 testes.

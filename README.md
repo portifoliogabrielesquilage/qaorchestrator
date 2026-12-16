@@ -8,7 +8,7 @@ sustentada por uma evidência rastreável.
 Feito com **FastAPI**, usando modelos locais via **Ollama**. Por padrão é o
 `qwen3:4b-instruct`, que roda em CPU. Nenhum código sai da sua máquina.
 
-> Status: **Fases 1 a 6 concluídas**, com 126 testes automatizados passando.
+> Status: **Fases 1 a 6 e Bug Investigator (Fase 7) concluídos**, com 154 testes automatizados passando.
 > Projeto em desenvolvimento ativo.
 
 ---
@@ -43,6 +43,7 @@ princípio oposto:
 | **QA Orchestrator** | Sessão de QA completa: inspeção → plano → aprovação → execução → Quality Gate → relatório |
 | **Test Designer** | Casos de teste estruturados (JSON Schema) a partir do código, com cobertura e lacunas; exporta JSON e Markdown |
 | **Automation Engineer** | Converte casos escolhidos por você em testes Pytest ou Playwright, com validação estática, entregues como diff |
+| **Bug Investigator** | A partir de uma falha relatada (descrição, saída de teste, log), localiza o código, consulta o Git e propõe hipóteses de causa raiz com citações verificadas |
 
 ## Fluxo
 
@@ -111,16 +112,18 @@ Mais exemplos, incluindo Test Designer e Automation Engineer, estão em
 | Sessões de QA | `POST /qa-runs`, `POST /qa-runs/{id}/advance`, `GET /qa-runs/{id}/report` |
 | Casos de teste | `POST /test-designs`, `GET /test-designs/{id}/export?format=markdown\|json` |
 | Automação | `POST /automation-proposals`, `GET /automation-proposals/{id}/diff` |
+| Investigação | `POST /bug-investigations`, `GET /bug-investigations/{id}/report` |
 
 ## Estrutura
 
 ```text
 app/
-├── agents/          # QA Analyst, Test Designer, Automation Engineer (prompts e schemas)
+├── agents/          # QA Analyst, Test Designer, Automation Engineer, Bug Investigator
 ├── api/             # rotas FastAPI por domínio
 ├── automation/      # validação estática (AST), montagem de arquivos e diffs
 ├── core/            # configuração, cliente Ollama, auditoria, métricas
 ├── execution/       # política de comandos, aprovações, executor isolado, evidências
+├── investigation/   # Bug Investigator: localização da falha, trechos de código, histórico Git
 ├── orchestration/   # orquestrador, planejador e Quality Gate
 ├── repositories/    # inspeção segura e redação de segredos
 ├── storage/         # persistência SQLite
@@ -144,7 +147,8 @@ A suíte usa um modelo simulado e um banco temporário, então roda sem Ollama.
 - [x] **4**: orquestrador de sessões de QA e Quality Gate determinístico
 - [x] **5**: Test Designer
 - [x] **6**: Automation Engineer
-- [ ] **7**: Security Tester e Bug Investigator
+- [x] **7a**: Bug Investigator
+- [ ] **7b**: Security Tester
 - [ ] **8**: QA Reviewer
 - [ ] **9**: orquestração multiagente (LangGraph) com interdependência entre agentes
 - [ ] **10**: memória e integrações

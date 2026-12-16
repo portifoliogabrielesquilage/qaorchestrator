@@ -16,6 +16,7 @@ Este diretório documenta o estado, as decisões e o plano de evolução do proj
 - [Fase 4 — Orquestrador de QA e Quality Gate](./10-fase-4.md)
 - [Fase 5 — Test Designer](./11-fase-5.md)
 - [Fase 6 — Automation Engineer](./12-fase-6.md)
+- [Fase 7 — Bug Investigator](./13-fase-7.md)
 
 O arquivo `../qa-agent-ecosystem-context.md` é o documento de contexto original
 (planejamento). Ele é **histórico**: em caso de divergência, valem os

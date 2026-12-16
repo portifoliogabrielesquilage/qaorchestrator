@@ -10,7 +10,8 @@ from app.orchestration.orchestrator import QAOrchestrator
 from app.orchestration.planner import VerificationPlanner
 from app.orchestration.quality_gate import QualityGateEvaluator
 from app.automation.service import AutomationService
-from app.storage.audit_store import AutomationProposalStore, QARunStore, TestDesignStore
+from app.investigation.service import BugInvestigationService
+from app.storage.audit_store import AutomationProposalStore, BugInvestigationStore, QARunStore, TestDesignStore
 from app.test_design.service import TestDesignService
 
 
@@ -60,6 +61,14 @@ def build_test_design_service(approvals: ApprovalService) -> TestDesignService:
 def build_automation_service(approvals: ApprovalService) -> AutomationService:
     return AutomationService(
         store=AutomationProposalStore(approvals.store.db_path),
+        inspector=approvals.inspector,
+        audit=audit_log,
+    )
+
+
+def build_bug_investigation_service(approvals: ApprovalService) -> BugInvestigationService:
+    return BugInvestigationService(
+        store=BugInvestigationStore(approvals.store.db_path),
         inspector=approvals.inspector,
         audit=audit_log,
     )

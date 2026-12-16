@@ -531,3 +531,57 @@ class AutomationProposalStore(TestDesignStore):
             {k: p[k] for k in ("id", "created_at", "design_id", "requested_by", "status", "framework", "summary")}
             for p in (json.loads(row["payload"]) for row in rows)
         ]
+
+
+BUG_INVESTIGATION_SCHEMA = """
+CREATE TABLE IF NOT EXISTS bug_investigations (
+    id TEXT PRIMARY KEY,
+    created_at TEXT NOT NULL,
+    repository_path TEXT NOT NULL,
+    requested_by TEXT NOT NULL,
+    status TEXT NOT NULL,
+    payload TEXT NOT NULL
+);
+"""
+
+
+class BugInvestigationStore(AuditStore):
+    """Investigações do Bug Investigator, no mesmo banco da auditoria."""
+
+    def __init__(self, db_path: str | Path) -> None:
+        super().__init__(db_path)
+        with self._connect() as connection:
+            connection.executescript(BUG_INVESTIGATION_SCHEMA)
+
+    def save_investigation(self, investigation: dict[str, Any]) -> None:
+        investigation.setdefault("created_at", utc_now())
+        with self._connect() as connection:
+            connection.execute(
+                "INSERT INTO bug_investigations (id, created_at, repository_path, requested_by, status, payload) "
+                "VALUES (?, ?, ?, ?, ?, ?)",
+                (
+                    investigation["id"],
+                    investigation["created_at"],
+                    investigation["repository_path"],
+                    investigation["requested_by"],
+                    investigation["status"],
+                    json.dumps(investigation, ensure_ascii=False),
+                ),
+            )
+
+    def get_investigation(self, investigation_id: str) -> dict[str, Any] | None:
+        with self._connect() as connection:
+            row = connection.execute(
+                "SELECT payload FROM bug_investigations WHERE id = ?", (investigation_id,)
+            ).fetchone()
+        return json.loads(row["payload"]) if row else None
+
+    def list_investigations(self, limit: int = 50) -> list[dict[str, Any]]:
+        with self._connect() as connection:
+            rows = connection.execute(
+                "SELECT payload FROM bug_investigations ORDER BY created_at DESC LIMIT ?", (limit,)
+            ).fetchall()
+        return [
+            {k: p.get(k) for k in ("id", "created_at", "repository_path", "requested_by", "status", "citation_check")}
+            for p in (json.loads(row["payload"]) for row in rows)
+        ]

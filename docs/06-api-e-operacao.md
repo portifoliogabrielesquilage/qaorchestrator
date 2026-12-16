@@ -235,6 +235,20 @@ curl -s http://127.0.0.1:8002/automation-proposals/AP-…/diff > /tmp/proposta.d
 git apply --check /tmp/proposta.diff && git apply /tmp/proposta.diff
 ```
 
+## Bug Investigator (Fase 7)
+
+```bash
+# O QA relata a falha que observou (ao menos um dos três campos)
+curl -X POST http://127.0.0.1:8002/bug-investigations \
+  -H "Content-Type: application/json" \
+  -d '{"repository_path":"/caminho/do/repo","requested_by":"seu-nome",
+       "description":"POST /api/x retorna 500 ao enviar lista vazia",
+       "test_output":"<saída do pytest>","logs":"<trecho do log>"}'
+
+# Relatório em Markdown (com aviso se houver citação inválida)
+curl -s http://127.0.0.1:8002/bug-investigations/BI-…/report
+```
+
 ## Observação sobre portas
 
 A porta `8000` estava ocupada por outra aplicação. A porta `8002` foi usada

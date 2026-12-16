@@ -29,6 +29,11 @@ Cliente HTTP -> FastAPI (app/main.py)
 /test-designs -> extração AST (unidades) -> lotes -> TestDesigner (JSON Schema)
               -> validação determinística -> TC-001… + lacunas -> SQLite -> export JSON/Markdown
 
+/bug-investigations -> relato do QA (descrição, saída de teste, log)
+              -> localização (traceback, caminho:linha, símbolos e rotas citados)
+              -> trechos numerados + git log (somente leitura) -> BugInvestigator
+              -> checagem de citações (arquivo:linha, commit) -> SQLite -> relatório
+
 /automation-proposals -> casos escolhidos -> AutomationEngineer (1 por caso, JSON Schema)
               -> validação estática (AST) -> tests/generated/… -> diff (git apply) -> SQLite
 
@@ -67,6 +72,10 @@ Transversal: AuditLog (memória + log JSON + SQLite), Metrics (/metrics), Settin
 | `app/automation/codegen.py` | Validação estática do código gerado, montagem do arquivo e diff. |
 | `app/automation/service.py` | Geração por caso, persistência e auditoria. |
 | `app/api/automation.py` | Endpoints `/automation-proposals`. |
+| `app/investigation/collector.py` | Localização da falha no código, trechos numerados e histórico Git. |
+| `app/agents/bug_investigator.py` | Agente Bug Investigator (relatório em seções). |
+| `app/investigation/service.py` | Checagem de citações, persistência e auditoria. |
+| `app/api/bug_investigations.py` | Endpoints `/bug-investigations`. |
 | `tests/` | Testes automatizados (sem depender de modelo real). |
 | `docs/` | Decisões, fases e critérios de validação. |
 
@@ -90,7 +99,7 @@ Quality Gate (`approved`, `rejected` ou `needs_review`, sempre com razões).
 | 4 | Orquestrador de fluxo de QA e Quality Gate determinístico | Concluída |
 | 5 | Test Designer: casos positivos/negativos/borda a partir do código, rastreabilidade unidade→caso | Concluída |
 | 6 | Automation Engineer: testes Pytest/Playwright a partir de casos escolhidos, entregues como diff | Concluída |
-| 7 | Security Tester e Bug Investigator | Planejada |
+| 7 | Bug Investigator (concluído) e Security Tester (planejado) | Em andamento |
 | 8 | QA Reviewer (o Quality Gate determinístico já existe desde a Fase 4) | Planejada |
 | 9 | Orquestração multiagente com LangGraph | Planejada |
 | 10 | Memória semântica (ChromaDB) e integrações (GitHub, CI/CD) | Planejada |

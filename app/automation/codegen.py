@@ -4,10 +4,12 @@ Nada aqui executa o código gerado: tudo é análise sintática (AST).
 """
 
 import ast
+import builtins
 import difflib
 import json
 import re
 import sys
+import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -78,8 +80,19 @@ def check_import(line: str, project_packages: set[str]) -> str:
 
 
 def validate_generated_test(
-    raw: str, case: dict[str, Any], project_packages: set[str], framework: str
+    raw: str,
+    case: dict[str, Any],
+    project_packages: set[str],
+    framework: str,
+    root: Path | None = None,
+    local_packages: set[str] | None = None,
+    unit_import: str | None = None,
 ) -> ValidatedTest:
+    """Valida o teste gerado.
+
+    `root` e `local_packages` (pacotes do próprio repositório) ativam a checagem
+    de imports do projeto: módulo e nome importado precisam existir.
+    """
     try:
         data = json.loads(raw)
     except json.JSONDecodeError as error:
@@ -90,7 +103,7 @@ def validate_generated_test(
     if not isinstance(imports_raw, list) or not all(isinstance(i, str) for i in imports_raw):
         raise GeneratedCodeError("'imports' deve ser uma lista de textos")
 
-    imports = [check_import(line, project_packages) for line in imports_raw if line.strip()]
+    imports = [check_import(_as_import_line(line), project_packages) for line in imports_raw if line.strip()]
     try:
         tree = ast.parse(data["test_code"])
     except SyntaxError as error:
@@ -133,6 +146,12 @@ def validate_generated_test(
     if not has_assertion:
         raise GeneratedCodeError("o teste não tem nenhuma verificação (assert / pytest.raises)")
 
+    imports = add_missing_imports(function, imports, framework, unit_import)
+    imports = prune_imports(function, imports, root, local_packages or set())
+    undefined = undefined_names(function, imports, framework)
+    if undefined:
+        raise GeneratedCodeError(f"nomes não definidos nem importados: {', '.join(undefined)}")
+
     slug = re.sub(r"[^a-z0-9]+", "_", case["id"].lower()).strip("_")
     function.name = f"test_{slug}"
     docstring = f"{case['id']} ({case['type']}): {case['title']}\n\nEsperado: {case['expected_result']}"
@@ -147,6 +166,19 @@ def validate_generated_test(
         unknown = [n for n in names if n not in {"tmp_path", "monkeypatch", "capsys", "caplog"}]
         if unknown:
             warnings.append(f"usa fixtures não padrão: {', '.join(unknown)}")
+    with_clients = {
+        id(item.context_expr)
+        for node in ast.walk(function)
+        if isinstance(node, (ast.With, ast.AsyncWith))
+        for item in node.items
+    }
+    if any(
+        isinstance(node, ast.Call) and _call_name(node) == "TestClient" and id(node) not in with_clients
+        for node in ast.walk(function)
+    ):
+        warnings.append(
+            "TestClient sem `with`: o lifespan da aplicação não roda (banco e recursos podem não existir)"
+        )
     return ValidatedTest(
         case_id=case["id"],
         function_name=function.name,
@@ -154,6 +186,163 @@ def validate_generated_test(
         code=ast.unparse(function),
         warnings=warnings,
     )
+
+
+# Módulos que o modelo costuma usar sem importar; o import é acrescentado.
+AUTO_IMPORTS = {"pytest": "import pytest"}
+
+
+def _bound_names(import_line: str) -> set[str] | None:
+    """Nomes criados por uma linha de import; None para `import *`."""
+    node = ast.parse(import_line).body[0]
+    names: set[str] = set()
+    for alias in node.names:  # type: ignore[attr-defined]
+        if alias.name == "*":
+            return None
+        if alias.asname:
+            names.add(alias.asname)
+        elif isinstance(node, ast.Import):
+            names.add(alias.name.split(".")[0])
+        else:
+            names.add(alias.name)
+    return names
+
+
+def _loaded_names(function: ast.FunctionDef) -> set[str]:
+    return {n.id for n in ast.walk(function) if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Load)}
+
+
+BARE_MODULE = re.compile(r"^[A-Za-z_][\w]*(\.[A-Za-z_][\w]*)*$")
+
+
+def _as_import_line(line: str) -> str:
+    """O modelo às vezes lista só o módulo ("pytest"); vira "import pytest"."""
+    stripped = line.strip()
+    return f"import {stripped}" if BARE_MODULE.match(stripped) else stripped
+
+
+def add_missing_imports(
+    function: ast.FunctionDef, imports: list[str], framework: str, unit_import: str | None
+) -> list[str]:
+    """Acrescenta imports óbvios que o modelo esqueceu.
+
+    Só três fontes, todas seguras: `pytest`, módulos da biblioteca padrão usados
+    pelo nome (ex.: `io.BytesIO`) e o próprio símbolo testado (import da unidade).
+    """
+    unit_names = (_bound_names(unit_import) or set()) if unit_import else set()
+    extra: list[str] = []
+    for name in undefined_names(function, imports, framework):
+        if name in AUTO_IMPORTS:
+            extra.append(AUTO_IMPORTS[name])
+        elif name in sys.stdlib_module_names and not name.startswith("_"):
+            extra.append(f"import {name}")
+        elif name in unit_names and unit_import:
+            extra.append(unit_import)
+    return imports + list(dict.fromkeys(extra))
+
+
+def _module_path(root: Path, module: str) -> Path | None:
+    base = root / module.replace(".", "/")
+    for candidate in (base.with_suffix(".py"), base / "__init__.py"):
+        if candidate.is_file():
+            return candidate
+    return None
+
+
+def _module_names(path: Path) -> set[str] | None:
+    """Nomes definidos no nível do módulo; None quando não dá para saber (import *)."""
+    try:
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, SyntaxError):
+        return None
+    names: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            names.add(node.name)
+        elif isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store):
+            names.add(node.id)
+        elif isinstance(node, (ast.Import, ast.ImportFrom)):
+            for alias in node.names:
+                if alias.name == "*":
+                    return None
+                names.add(alias.asname or alias.name.split(".")[0])
+    return names
+
+
+def _missing_project_names(node: ast.Import | ast.ImportFrom, root: Path) -> list[str]:
+    """Partes de um import do projeto que não existem no repositório."""
+    if isinstance(node, ast.Import):
+        return [alias.name for alias in node.names if _module_path(root, alias.name) is None]
+    module = node.module or ""
+    path = _module_path(root, module)
+    if path is None:
+        return [f"{module}.{alias.name}" for alias in node.names]
+    defined = _module_names(path)
+    return [
+        f"{module}.{alias.name}"
+        for alias in node.names
+        if _module_path(root, f"{module}.{alias.name}") is None
+        and defined is not None
+        and alias.name not in defined
+    ]
+
+
+def prune_imports(
+    function: ast.FunctionDef, imports: list[str], root: Path | None, local_packages: set[str]
+) -> list[str]:
+    """Remove imports não usados e confere imports do próprio projeto.
+
+    Os imports ficam no topo do arquivo: um único import quebrado derruba todos
+    os testes dele. Por isso, imports sem uso saem, e um import do projeto que
+    não existe (módulo ou nome inventado) rejeita o teste se ele o usa.
+    """
+    used = _loaded_names(function)
+    kept: list[str] = []
+    for line in dict.fromkeys(imports):
+        bound = _bound_names(line)
+        if bound is not None and not bound & used:
+            continue
+        node = ast.parse(line).body[0]
+        if root is not None and isinstance(node, (ast.Import, ast.ImportFrom)) and not getattr(node, "level", 0):
+            top = _top_module(node)[0]
+            if top in local_packages:
+                missing = _missing_project_names(node, root)
+                if missing:
+                    raise GeneratedCodeError(
+                        f"import de algo que não existe no projeto: {', '.join(missing)}"
+                    )
+        kept.append(line)
+    return kept
+
+
+def undefined_names(function: ast.FunctionDef, imports: list[str], framework: str) -> list[str]:
+    """Nomes lidos no teste que não vêm de import, parâmetro, atribuição ou builtins.
+
+    Aproximação conservadora (ignora escopos aninhados): só pega nomes que não
+    são definidos em lugar nenhum, como uma classe inventada ou um módulo sem import.
+    """
+    defined = set(dir(builtins))
+    if framework == "playwright":
+        defined.add("BASE_URL")
+    for line in imports:
+        names = _bound_names(line)
+        if names is None:
+            return []
+        defined |= names
+    for node in ast.walk(function):
+        if isinstance(node, ast.Name) and isinstance(node.ctx, (ast.Store, ast.Del)):
+            defined.add(node.id)
+        elif isinstance(node, ast.arg):
+            defined.add(node.arg)
+        elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            defined.add(node.name)
+        elif isinstance(node, ast.ExceptHandler) and node.name:
+            defined.add(node.name)
+        elif isinstance(node, (ast.Global, ast.Nonlocal)):
+            defined |= set(node.names)
+        elif isinstance(node, (ast.MatchAs, ast.MatchStar)) and node.name:
+            defined.add(node.name)
+    return sorted(_loaded_names(function) - defined)
 
 
 def assemble_file(
@@ -191,6 +380,60 @@ def project_packages(root: Path) -> set[str]:
     packages = {p.name for p in root.iterdir() if p.is_dir() and (p / "__init__.py").exists()}
     packages |= {p.stem for p in root.glob("*.py")}
     return packages - {"tests"}
+
+
+# Nome do pacote no PyPI -> nome do módulo importável, quando são diferentes.
+DISTRIBUTION_MODULES = {
+    "pysocks": "socks",
+    "python-multipart": "multipart",
+    "psycopg2-binary": "psycopg2",
+    "pyyaml": "yaml",
+    "beautifulsoup4": "bs4",
+    "pillow": "PIL",
+    "python-dotenv": "dotenv",
+    "scikit-learn": "sklearn",
+    "python-dateutil": "dateutil",
+}
+REQUIREMENT_NAME = re.compile(r"^\s*([A-Za-z0-9][A-Za-z0-9._-]*)")
+
+
+def _module_for(requirement: str) -> str | None:
+    match = REQUIREMENT_NAME.match(requirement)
+    if not match:
+        return None
+    name = match.group(1).lower()
+    return DISTRIBUTION_MODULES.get(name, name.replace("-", "_").replace(".", "_"))
+
+
+def declared_dependencies(root: Path) -> set[str]:
+    """Módulos das dependências declaradas pelo próprio projeto analisado.
+
+    Lê requirements*.txt e pyproject.toml (PEP 621 e Poetry). Os testes de um
+    projeto usam as bibliotecas dele (ex.: um ORM); módulos proibidos continuam
+    bloqueados mesmo se declarados.
+    """
+    requirements: list[str] = []
+    for path in sorted(root.glob("requirements*.txt")):
+        try:
+            lines = path.read_text(encoding="utf-8").splitlines()
+        except (OSError, UnicodeDecodeError):
+            continue
+        requirements += [line for line in lines if line.strip() and not line.lstrip().startswith(("#", "-"))]
+    try:
+        pyproject = tomllib.loads((root / "pyproject.toml").read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError):
+        pyproject = {}
+    project = pyproject.get("project", {})
+    requirements += [r for r in project.get("dependencies", []) if isinstance(r, str)]
+    for group in project.get("optional-dependencies", {}).values():
+        requirements += [r for r in group if isinstance(r, str)]
+    poetry = pyproject.get("tool", {}).get("poetry", {})
+    for key in ("dependencies", "dev-dependencies"):
+        requirements += [name for name in poetry.get(key, {}) if name.lower() != "python"]
+    for group in poetry.get("group", {}).values():
+        requirements += list(group.get("dependencies", {}))
+    modules = {m for r in requirements if (m := _module_for(r))}
+    return modules - FORBIDDEN_MODULES
 
 
 def module_import_for(unit: dict[str, Any]) -> str:
@@ -249,3 +492,54 @@ def class_context(root: Path, unit: dict[str, Any]) -> str | None:
                 text = encoded[:MAX_CLASS_CONTEXT_BYTES].decode("utf-8", errors="ignore") + "\n# [...]"
             return f"class {class_name}:\n    {text}"
     return None
+
+
+MAX_TEST_CONTEXT_BYTES = 1800
+API_TEST_MARKERS = ("TestClient", "AsyncClient", "lifespan", "ASGITransport")
+
+
+def _excerpt(root: Path, relative: str, limit: int) -> str | None:
+    try:
+        text = (root / relative).read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return None
+    text = RepositoryInspector.redact_secrets(text)
+    encoded = text.encode("utf-8")
+    if len(encoded) > limit:
+        text = encoded[:limit].decode("utf-8", errors="ignore") + "\n# [...]"
+    return f"# arquivo: {relative}\n{text}"
+
+
+def project_test_context(root: Path, unit: dict[str, Any], test_files: list[str]) -> str | None:
+    """Como o próprio projeto escreve testes: conftest.py e um teste existente.
+
+    Sem isso o modelo ignora o padrão da casa (ex.: o banco só é criado no
+    lifespan da aplicação, que um TestClient sem `with` não executa).
+    """
+    candidates = [f for f in test_files if f.endswith(".py") and not f.startswith("tests/generated/")]
+    conftests = sorted((f for f in candidates if f.rsplit("/", 1)[-1] == "conftest.py"), key=len)
+    module = unit["file"].removesuffix(".py").replace("/", ".")
+
+    def score(relative: str) -> int:
+        try:
+            text = (root / relative).read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError):
+            return -1
+        points = 3 if relative in unit.get("existing_test_references", []) else 0
+        points += 2 if module in text else 0
+        if unit["kind"] == "route":
+            points += 2 if any(marker in text for marker in API_TEST_MARKERS) else 0
+        return points
+
+    tests = [f for f in candidates if f not in conftests]
+    ranked = sorted(tests, key=lambda f: (-score(f), f))
+    parts: list[str] = []
+    budget = MAX_TEST_CONTEXT_BYTES
+    for relative in conftests[:1] + ranked[:1]:
+        excerpt = _excerpt(root, relative, budget // (2 if not parts else 1))
+        if excerpt:
+            parts.append(excerpt)
+            budget -= len(excerpt.encode("utf-8"))
+        if budget <= 200:
+            break
+    return "\n\n".join(parts) or None

@@ -27,8 +27,9 @@ nada no repositório.
 ```text
 TD-… + TC-… escolhidos -> para cada caso:
    AutomationEngineer (1 chamada por caso, JSON Schema: imports + test_code)
-   contexto: trecho da unidade, import do módulo, app FastAPI (rotas),
-             __init__ da classe (métodos), regras/modelo do framework
+   contexto: trecho da unidade, import do módulo, app FastAPI (rotas, com
+             prefixos), __init__ da classe (métodos), conftest.py e um teste
+             existente do projeto, regras/modelo do framework
 -> validação estática (AST, nada é executado)
 -> arquivo tests/generated/test_ap_<id>.py (+ __init__.py se tests/ for pacote)
 -> diff unificado (aplicável com git apply) -> SQLite
@@ -46,6 +47,10 @@ TD-… + TC-… escolhidos -> para cada caso:
 | Chamadas proibidas: `eval`, `exec`, `compile`, `__import__`, `os.system`, `os.popen`, `os.remove` etc. | sim |
 | Playwright: fixture `playwright` e uso da constante `BASE_URL` | sim |
 | Fixtures fora das padrão (`tmp_path`, `monkeypatch`, `capsys`, `caplog`) | aviso |
+| Imports de dependências declaradas pelo projeto (`requirements*.txt`, `pyproject.toml`) | aceitos (proibidos continuam bloqueados) |
+| Nome lido no teste que não é importado, parâmetro, atribuído nem builtin | sim (`pytest` usado sem import é acrescentado) |
+| Import do próprio projeto cujo módulo ou nome não existe, usado pelo teste | sim; imports sem uso são removidos |
+| `TestClient` sem `with` (lifespan não roda) | aviso |
 
 A função é renomeada para `test_tc_<n>` e recebe uma docstring com o ID, o
 tipo, o título e o resultado esperado do caso (rastreabilidade). Rejeições
@@ -112,6 +117,27 @@ TC-008, TC-015 de `TD-cccd6223e66c`), gerada em ~45 s, aplicada no repositório
 real com `git apply` e executada com `pytest -q tests/generated`: **3 passed**.
 Os arquivos `tests/generated/__init__.py` e
 `tests/generated/test_ap_b7032ef059c7.py` passaram a fazer parte da suíte.
+
+**Demonstração com repositório externo (`eclipsee_backend`, 15–16/12/2026):**
+projeto FastAPI + SQLModel. Desenho `TD-9813e8bef1c7` (19 casos, 9 unidades);
+18 casos não-borda enviados ao Automation Engineer. Nada executado; código
+revisado manualmente contra o repositório.
+
+| Rodada | Aceitos | Corretos na revisão | Correção aplicada depois |
+|---|---|---|---|
+| 1 | 9 | 4 | imports de dependências do projeto, prefixos de rota, nomes indefinidos |
+| 2 | 13 | 5 (arquivos cairiam por import inventado) | conferência de imports do projeto |
+| 3 | 15 | 4 (+3 sem `lifespan`) | padrão de testes do projeto no prompt, `with TestClient` |
+| 4 | 14 | 6 | imports óbvios esquecidos (`io`, `pytest`, símbolo testado) |
+| 4b (só os 4 rejeitados) | 4 de 4 | +1 (TC-010) | — |
+
+Resultado final: 7 de 18 testes corretos (TC-006, TC-009, TC-010, TC-012,
+TC-016, TC-017, TC-018). Os erros restantes não são detectáveis sem executar:
+expectativas erradas vindas do desenho (TC-003, TC-004, TC-011, TC-015),
+métodos inventados em objetos reais (`app.test_client()`), uso errado de
+bibliotecas e dependência da ordem dos testes. Achado real no projeto: em
+`import_dictionary`, o `decode("latin-1")` nunca falha, então o erro 400 de
+codificação é inalcançável.
 
 ## Limites conhecidos
 

@@ -431,3 +431,39 @@ async def test_duplicates_across_calls_are_removed(repo: Path) -> None:
 
     assert len(body["cases"]) == 1
     assert [r["reason"] for r in body["rejected_cases"]] == ["duplicado entre chamadas"] * 2
+
+
+def test_routes_include_router_prefixes(tmp_path: Path) -> None:
+    from app.test_design.units import full_route, router_prefixes
+
+    root = tmp_path / "svc"
+    (root / "app" / "routes").mkdir(parents=True)
+    (root / "app" / "__init__.py").write_text("", encoding="utf-8")
+    (root / "app" / "config.py").write_text(
+        "class Settings:\n    api_prefix: str = '/api'\nsettings = Settings()\n", encoding="utf-8"
+    )
+    (root / "app" / "main.py").write_text(
+        "from fastapi import FastAPI\nfrom app.config import settings\nfrom app.routes import api_router\n"
+        "app = FastAPI()\napp.include_router(api_router, prefix=settings.api_prefix)\n",
+        encoding="utf-8",
+    )
+    (root / "app" / "routes" / "__init__.py").write_text(
+        "from fastapi import APIRouter\nfrom app.routes import items\n"
+        "api_router = APIRouter()\napi_router.include_router(items.router)\n",
+        encoding="utf-8",
+    )
+    (root / "app" / "routes" / "items.py").write_text(
+        "from fastapi import APIRouter\nrouter = APIRouter(prefix='/items')\n\n"
+        "@router.get('/{item_id}')\ndef get_item(item_id: int):\n    return item_id\n\n"
+        "@router.post('')\ndef create_item():\n    return 1\n",
+        encoding="utf-8",
+    )
+    files = ["app/__init__.py", "app/config.py", "app/main.py", "app/routes/__init__.py", "app/routes/items.py"]
+    assert router_prefixes(root, files)[("app/routes/items.py", "router")] == "/api/items"
+
+    repository_inspector.allowed_roots = [root]
+    result = extract_units(repository_inspector, str(root), paths=["app/routes/items.py"])
+    assert {u.route for u in result.units} == {"GET /api/items/{item_id}", "POST /api/items"}
+    # Desenhos antigos guardam só o caminho do decorador; a rota é recalculada.
+    old_unit = {"kind": "route", "file": "app/routes/items.py", "symbol": "get_item", "route": "GET /{item_id}"}
+    assert full_route(root, files, old_unit) == "GET /api/items/{item_id}"

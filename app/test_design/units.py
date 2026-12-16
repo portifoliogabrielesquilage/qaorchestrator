@@ -50,7 +50,8 @@ class ExtractionResult:
     unsupported_files: int
 
 
-def _route(decorators: list[ast.expr]) -> str | None:
+def _route_decorator(decorators: list[ast.expr]) -> tuple[str | None, str, str] | None:
+    """(variável do router, MÉTODO, caminho) do decorador de rota, se houver."""
     for decorator in decorators:
         if (
             isinstance(decorator, ast.Call)
@@ -60,8 +61,19 @@ def _route(decorators: list[ast.expr]) -> str | None:
             and isinstance(decorator.args[0], ast.Constant)
             and isinstance(decorator.args[0].value, str)
         ):
-            return f"{decorator.func.attr.upper()} {decorator.args[0].value}"
+            owner = decorator.func.value
+            variable = owner.id if isinstance(owner, ast.Name) else None
+            return variable, decorator.func.attr.upper(), decorator.args[0].value
     return None
+
+
+def _route(decorators: list[ast.expr], prefixes: dict[tuple[str, str], str] | None = None, file: str = "") -> str | None:
+    found = _route_decorator(decorators)
+    if not found:
+        return None
+    variable, method, path = found
+    prefix = (prefixes or {}).get((file, variable or ""), "")
+    return f"{method} {prefix}{path}"
 
 
 def _signature(node: ast.FunctionDef | ast.AsyncFunctionDef) -> str:
@@ -86,11 +98,17 @@ def _is_public(name: str) -> bool:
     return not name.startswith("_")
 
 
-def _collect(tree: ast.Module, source: str, file: str, include_private: bool) -> list[CodeUnit]:
+def _collect(
+    tree: ast.Module,
+    source: str,
+    file: str,
+    include_private: bool,
+    prefixes: dict[tuple[str, str], str] | None = None,
+) -> list[CodeUnit]:
     units: list[CodeUnit] = []
 
     def add(node: ast.FunctionDef | ast.AsyncFunctionDef, owner: str | None) -> None:
-        route = _route(node.decorator_list)
+        route = _route(node.decorator_list, prefixes, file)
         if not route and not include_private and not _is_public(node.name):
             return
         snippet, truncated, redacted = _snippet(source, node)
@@ -120,6 +138,154 @@ def _collect(tree: ast.Module, source: str, file: str, include_private: bool) ->
                 if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef)):
                     add(item, node.name)
     return units
+
+
+def _module_file(root: Path, module: str) -> str | None:
+    base = module.replace(".", "/")
+    for candidate in (f"{base}.py", f"{base}/__init__.py"):
+        if (root / candidate).is_file():
+            return candidate
+    return None
+
+
+def _current_package(file: str) -> list[str]:
+    parts = file.removesuffix(".py").split("/")
+    return parts[:-1]
+
+
+def _absolute_module(file: str, node: ast.ImportFrom) -> str:
+    if not node.level:
+        return node.module or ""
+    package = _current_package(file)
+    package = package[: len(package) - (node.level - 1)] if node.level > 1 else package
+    return ".".join([*package, *([node.module] if node.module else [])])
+
+
+def _string_constants(trees: dict[str, ast.Module]) -> dict[str, set[str]]:
+    """Nome -> valores de texto atribuídos (ex.: `api_prefix: str = "/api"` em Settings)."""
+    values: dict[str, set[str]] = {}
+    for tree in trees.values():
+        for node in ast.walk(tree):
+            target, value = None, None
+            if isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name):
+                target, value = node.target.id, node.value
+            elif isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name):
+                target, value = node.targets[0].id, node.value
+            if target and isinstance(value, ast.Constant) and isinstance(value.value, str):
+                values.setdefault(target, set()).add(value.value)
+    return values
+
+
+def _prefix_value(node: ast.expr | None, constants: dict[str, set[str]]) -> str:
+    if node is None:
+        return ""
+    if isinstance(node, ast.Constant) and isinstance(node.value, str):
+        return node.value
+    name = node.attr if isinstance(node, ast.Attribute) else node.id if isinstance(node, ast.Name) else None
+    candidates = constants.get(name or "", set())
+    # Só usa o valor quando ele é único no projeto; senão o prefixo fica desconhecido.
+    return next(iter(candidates)) if len(candidates) == 1 else ""
+
+
+def router_prefixes(root: Path, python_files: list[str]) -> dict[tuple[str, str], str]:
+    """Prefixo completo de cada router FastAPI: (arquivo, variável) -> "/api/dictionaries".
+
+    Soma `APIRouter(prefix=...)` e os `include_router(..., prefix=...)` da cadeia,
+    resolvendo imports entre arquivos do projeto. Análise estática e aproximada:
+    prefixos que não dá para determinar ficam vazios.
+    """
+    trees: dict[str, ast.Module] = {}
+    for file in python_files:
+        try:
+            if (root / file).stat().st_size <= MAX_SOURCE_FILE_BYTES:
+                trees[file] = ast.parse((root / file).read_text(encoding="utf-8"))
+        except (OSError, UnicodeDecodeError, SyntaxError):
+            continue
+    constants = _string_constants(trees)
+
+    own: dict[tuple[str, str], str] = {}
+    parent: dict[tuple[str, str], tuple[tuple[str, str], str]] = {}
+    for file, tree in trees.items():
+        imported: dict[str, tuple[str, str | None]] = {}  # nome local -> (arquivo, símbolo ou None p/ módulo)
+        for node in tree.body:
+            if isinstance(node, ast.ImportFrom):
+                module = _absolute_module(file, node)
+                for alias in node.names:
+                    local = alias.asname or alias.name
+                    submodule = _module_file(root, f"{module}.{alias.name}") if module else None
+                    if submodule:
+                        imported[local] = (submodule, None)
+                    elif (target := _module_file(root, module)):
+                        imported[local] = (target, alias.name)
+            elif isinstance(node, ast.Import):
+                for alias in node.names:
+                    if alias.asname and (target := _module_file(root, alias.name)):
+                        imported[alias.asname] = (target, None)
+        for node in tree.body:
+            if (
+                isinstance(node, ast.Assign)
+                and len(node.targets) == 1
+                and isinstance(node.targets[0], ast.Name)
+                and isinstance(node.value, ast.Call)
+            ):
+                func = node.value.func
+                name = func.attr if isinstance(func, ast.Attribute) else func.id if isinstance(func, ast.Name) else ""
+                if name in {"APIRouter", "FastAPI"}:
+                    prefix = next((k.value for k in node.value.keywords if k.arg == "prefix"), None)
+                    own[(file, node.targets[0].id)] = _prefix_value(prefix, constants)
+        for node in ast.walk(tree):
+            if not (
+                isinstance(node, ast.Call)
+                and isinstance(node.func, ast.Attribute)
+                and node.func.attr == "include_router"
+                and isinstance(node.func.value, ast.Name)
+                and node.args
+            ):
+                continue
+            child_expr = node.args[0]
+            child: tuple[str, str] | None = None
+            if isinstance(child_expr, ast.Attribute) and isinstance(child_expr.value, ast.Name):
+                source = imported.get(child_expr.value.id)
+                if source and source[1] is None:
+                    child = (source[0], child_expr.attr)
+            elif isinstance(child_expr, ast.Name):
+                source = imported.get(child_expr.id)
+                child = (source[0], source[1] or child_expr.id) if source else (file, child_expr.id)
+            if child:
+                prefix = next((k.value for k in node.keywords if k.arg == "prefix"), None)
+                parent[child] = ((file, node.func.value.id), _prefix_value(prefix, constants))
+
+    resolved: dict[tuple[str, str], str] = {}
+
+    def full(router: tuple[str, str], seen: frozenset = frozenset()) -> str:
+        if router in resolved:
+            return resolved[router]
+        prefix = own.get(router, "")
+        if router in parent and router not in seen:
+            up, include_prefix = parent[router]
+            prefix = full(up, seen | {router}) + include_prefix + prefix
+        resolved[router] = prefix
+        return prefix
+
+    for router in set(own) | set(parent):
+        full(router)
+    return resolved
+
+
+def full_route(root: Path, python_files: list[str], unit: dict[str, Any]) -> str | None:
+    """Recalcula a rota completa de uma unidade (desenhos antigos guardam só o caminho do decorador)."""
+    if unit.get("kind") != "route":
+        return unit.get("route")
+    try:
+        tree = ast.parse((root / unit["file"]).read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, SyntaxError):
+        return unit.get("route")
+    name = unit["symbol"].split(".")[-1]
+    prefixes = router_prefixes(root, python_files)
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name == name:
+            return _route(node.decorator_list, prefixes, unit["file"]) or unit.get("route")
+    return unit.get("route")
 
 
 def _priority(unit: CodeUnit) -> tuple[int, int, str, int]:
@@ -153,6 +319,9 @@ def extract_units(
         except (OSError, UnicodeDecodeError):
             continue
 
+    prefixes = router_prefixes(
+        root, [f.path for f in inventory.files if f.extension == ".py" and f.path not in inventory.test_files]
+    )
     units: list[CodeUnit] = []
     analyzed: list[str] = []
     skipped: dict[str, str] = {}
@@ -180,7 +349,7 @@ def extract_units(
             skipped[relative] = f"não foi possível analisar ({type(error).__name__})"
             continue
         analyzed.append(relative)
-        units.extend(_collect(tree, source, relative, include_private))
+        units.extend(_collect(tree, source, relative, include_private, prefixes))
 
     for unit in units:
         name = unit.symbol.split(".")[-1]

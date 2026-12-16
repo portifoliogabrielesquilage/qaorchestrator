@@ -237,3 +237,13 @@ def test_run_uses_configured_host_and_port() -> None:
         main.run()
 
     uvicorn_run.assert_called_once_with("app.main:app", host="127.0.0.1", port=8123)
+
+
+def test_repository_analyze_reads_content_by_default():
+    from app.main import RepositoryAnalyzeRequest, RepositoryInspectRequest
+
+    analyze = RepositoryAnalyzeRequest(repository_path="/x", project_name="p", objective="o")
+    assert analyze.include_content is True
+    assert analyze.max_total_content_bytes == 18000
+    # A inspeção continua sem conteúdo por padrão (só inventário).
+    assert RepositoryInspectRequest(repository_path="/x").include_content is False

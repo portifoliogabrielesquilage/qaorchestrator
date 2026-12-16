@@ -78,6 +78,10 @@ class RepositoryInspectionResponse(BaseModel):
 
 
 class RepositoryAnalyzeRequest(RepositoryInspectRequest):
+    # Sem o conteúdo, o modelo vê só nomes de arquivos e inventa rotas e
+    # funcionalidades (validado em 15/12/2026). A análise lê o código por padrão.
+    include_content: bool = True
+    max_total_content_bytes: int = Field(default=18000, ge=1000, le=50000)
     project_name: str = Field(min_length=1, max_length=150)
     objective: str = Field(min_length=1, max_length=2000)
 

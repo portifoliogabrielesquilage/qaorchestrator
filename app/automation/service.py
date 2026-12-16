@@ -1,16 +1,20 @@
 """Gera propostas de testes automatizados (diff) a partir de casos escolhidos."""
 
+import logging
 import uuid
 from time import perf_counter
 from typing import Any
 
 from app.agents.automation_engineer import automation_engineer
+from app.test_design.units import full_route
 from app.automation.codegen import (
     GeneratedCodeError,
     assemble_file,
     class_context,
+    declared_dependencies,
     find_fastapi_app,
     module_import_for,
+    project_test_context,
     new_file_diff,
     project_packages,
     validate_generated_test,
@@ -19,6 +23,8 @@ from app.core.audit import AuditLog
 from app.core.ollama import OllamaError, ollama_client
 from app.repositories.inspector import RepositoryInspector
 from app.storage.audit_store import AutomationProposalStore
+
+logger = logging.getLogger("qa_agent.automation")
 
 MAX_CASES = 10
 
@@ -64,7 +70,8 @@ class AutomationService:
         # A allowlist é verificada de novo: o repositório pode ter sido removido dela.
         root = self.inspector.validate_path(design["repository_path"])
         units = {u["id"]: u for u in design["units"]}
-        packages = project_packages(root)
+        local_packages = project_packages(root)
+        packages = local_packages | declared_dependencies(root)
         inventory = self.inspector.inspect(str(root), max_files=500)
         python_files = [f.path for f in inventory.files if f.extension == ".py" and f.path not in inventory.test_files]
         app_import = find_fastapi_app(root, python_files)
@@ -86,7 +93,10 @@ class AutomationService:
             raise EngineerUnavailableError("Ollama não está disponível.")
 
         for case, unit in to_generate:
+            # Desenhos gerados antes da resolução de prefixos guardam só o caminho do decorador.
+            unit = {**unit, "route": full_route(root, python_files, unit)}
             call_started = perf_counter()
+            raw = ""
             try:
                 raw = await automation_engineer.write_test(
                     framework=framework,
@@ -95,8 +105,12 @@ class AutomationService:
                     module_import=module_import_for(unit),
                     app_import=app_import if unit["kind"] == "route" else None,
                     class_context=class_context(root, unit),
+                    project_tests=project_test_context(root, unit, inventory.test_files),
                 )
-                test = validate_generated_test(raw, case, packages, framework)
+                test = validate_generated_test(
+                    raw, case, packages, framework, root=root, local_packages=local_packages,
+                    unit_import=module_import_for(unit),
+                )
             except OllamaError as error:
                 rejected.append({"case_id": case["id"], "reason": str(error)})
                 calls.append({"case_id": case["id"], "status": "error",
@@ -106,6 +120,18 @@ class AutomationService:
                 # Guarda o início da resposta para o humano entender a rejeição.
                 rejected.append({"case_id": case["id"], "reason": str(error), "raw_excerpt": raw[:1500]})
                 calls.append({"case_id": case["id"], "status": "rejected",
+                              "duration_seconds": round(perf_counter() - call_started, 3)})
+                continue
+            except Exception as error:  # noqa: BLE001
+                # Falha inesperada na validação rejeita só este caso, sem
+                # descartar os testes já gerados (cada um custa uma chamada ao modelo).
+                logger.exception("Erro inesperado ao validar o caso %s", case["id"])
+                rejected.append({
+                    "case_id": case["id"],
+                    "reason": f"erro interno na validação ({type(error).__name__}); caso não aceito",
+                    "raw_excerpt": raw[:1500],
+                })
+                calls.append({"case_id": case["id"], "status": "error",
                               "duration_seconds": round(perf_counter() - call_started, 3)})
                 continue
             tests.append(test)

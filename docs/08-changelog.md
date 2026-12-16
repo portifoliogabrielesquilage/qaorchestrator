@@ -155,3 +155,34 @@ Foram incluídos como critérios formais de conclusão:
 - metadados Git somente leitura;
 - integração do inventário com o `QAAnalyst`;
 - auditoria do endpoint de inspeção.
+
+## 2026-12-15 — Demonstração com repositório externo (`eclipsee_backend`)
+
+- Decisão: os agentes analisam, desenham e codam casos de teste; não precisam
+  executá-los (ver `07-decisoes-tecnicas.md`).
+- `/repositories/analyze` passou a ler o conteúdo por padrão
+  (`include_content=true`, 18 KB). Sem isso o modelo via só nomes de arquivos
+  e inventava rotas.
+- Test Designer: rotas FastAPI agora incluem os prefixos de `APIRouter(prefix=…)`
+  e `include_router(prefix=…)`, resolvendo imports e constantes de configuração
+  (ex.: `GET /api/dictionaries` em vez de `GET ""`). Propostas de desenhos
+  antigos recalculam a rota.
+- Automation Engineer: aceita imports das dependências declaradas pelo projeto
+  analisado (`requirements*.txt`, `pyproject.toml`); módulos proibidos
+  continuam bloqueados.
+- Automation Engineer: rejeita nomes não definidos nem importados e acrescenta
+  `import pytest` quando usado sem import.
+- Automation Engineer: imports sem uso são removidos e imports do próprio
+  projeto são conferidos (módulo e nome precisam existir); um import inventado
+  usado pelo teste o rejeita. Motivo: imports ficam no topo do arquivo e um
+  único `ImportError` derrubava todos os testes da proposta.
+- Automation Engineer: recebe um trecho do `conftest.py` e de um teste
+  existente do projeto (`padrao_de_testes_do_projeto`, até 1,8 KB, com
+  redação de segredos) e a regra `with TestClient(app) as client:` para que o
+  lifespan rode; `TestClient` sem `with` gera aviso.
+- Falha inesperada na validação de um caso rejeita só esse caso, sem perder
+  a proposta.
+- Automation Engineer: acrescenta imports óbvios esquecidos pelo modelo
+  (`pytest`, módulos da biblioteca padrão como `io`, e o próprio símbolo
+  testado) e normaliza import escrito só como nome de módulo (`"pytest"`).
+- Suíte: 142 testes.

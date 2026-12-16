@@ -81,3 +81,11 @@ análises passassem a se basear em fatos executados.
 O `qwen3:4b` respondeu com raciocínio exposto, em inglês e com baixa aderência
 ao formato. A variante `qwen3:4b-instruct` apresentou resposta em português,
 estruturada e mais adequada ao agente inicial.
+
+## 2026-12-15 — Agentes não executam os testes do projeto analisado
+
+O valor do ecossistema é analisar, desenhar casos e escrever os testes na
+linguagem do projeto. A execução (Fases 3 e 4) usa o Python do orquestrador e
+falha com projetos que têm dependências próprias. Decisão do usuário: o fluxo
+principal é análise → Test Designer → Automation Engineer, sem execução. O
+código das Fases 3 e 4 permanece, fora do fluxo principal.

@@ -46,7 +46,8 @@ def test_valid_test_is_renamed_and_documented() -> None:
 
     assert test.function_name == "test_tc_008"
     assert '"""TC-008 (negativo): started_at como texto' in test.code
-    assert set(test.imports) == {"import pytest", "from pkg.core import soma", "import math"}
+    # `math` é importado mas não usado: imports sem uso não vão para o topo do arquivo.
+    assert set(test.imports) == {"import pytest", "from pkg.core import soma"}
 
 
 @pytest.mark.parametrize(
@@ -327,3 +328,202 @@ def test_class_context_shows_constructor(tmp_path: Path) -> None:
 def test_playwright_specific_rejections(code: str, message: str) -> None:
     with pytest.raises(GeneratedCodeError, match=message):
         validate_generated_test(gen(code), CASE, PACKAGES, "playwright")
+
+
+# Correções da demonstração com eclipsee_backend (15/12/2026) ------------------------
+
+
+def test_pytest_import_is_added_when_used_without_import() -> None:
+    test = validate_generated_test(
+        gen("def test_case():\n    with pytest.raises(ValueError):\n        soma([])", ["from pkg.core import soma"]),
+        CASE, PACKAGES, "pytest",
+    )
+    assert "import pytest" in test.imports
+
+
+def test_undefined_names_are_rejected() -> None:
+    with pytest.raises(GeneratedCodeError, match="Async_Exit"):
+        validate_generated_test(
+            gen("def test_case():\n    valor = Async_Exit()\n    assert valor"), CASE, PACKAGES, "pytest"
+        )
+
+
+def test_locally_bound_names_are_accepted() -> None:
+    code = (
+        "def test_case(tmp_path):\n"
+        "    itens = [x for x in range(3)]\n"
+        "    try:\n        soma(itens)\n    except TypeError as erro:\n        assert erro\n"
+        "    with open(tmp_path / 'a', 'w') as arquivo:\n        arquivo.write('x')\n"
+        "    assert len(itens) == 3"
+    )
+    validate_generated_test(gen(code, ["from pkg.core import soma"]), CASE, PACKAGES, "pytest")
+
+
+def test_declared_dependencies_are_allowed_but_forbidden_modules_stay_blocked(tmp_path: Path) -> None:
+    from app.automation.codegen import check_import, declared_dependencies
+
+    (tmp_path / "requirements.txt").write_text(
+        "# comentário\n-r base.txt\nsqlmodel>=0.0.21\npsycopg[binary]>=3.1\nPySocks==1.7\nrequests\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "pyproject.toml").write_text(
+        '[project]\ndependencies = ["rapid-fuzz-lib>=1"]\n[tool.poetry.dependencies]\npython = "^3.11"\nTelethon = "*"\n',
+        encoding="utf-8",
+    )
+    modules = declared_dependencies(tmp_path)
+    assert {"sqlmodel", "psycopg", "socks", "rapid_fuzz_lib", "telethon"} <= modules
+    assert "requests" not in modules and "python" not in modules
+    assert check_import("from sqlmodel import Session", modules) == "from sqlmodel import Session"
+    with pytest.raises(GeneratedCodeError, match="proibido"):
+        check_import("import requests", modules | {"requests"})
+
+
+@pytest.fixture
+def project(tmp_path: Path) -> Path:
+    (tmp_path / "app" / "models").mkdir(parents=True)
+    (tmp_path / "app" / "__init__.py").write_text("", encoding="utf-8")
+    (tmp_path / "app" / "models" / "__init__.py").write_text("", encoding="utf-8")
+    (tmp_path / "app" / "models" / "dictionary.py").write_text(
+        "from sqlmodel import SQLModel\n\nclass CustomDictionary(SQLModel):\n    pass\n", encoding="utf-8"
+    )
+    return tmp_path
+
+
+def test_invented_project_module_used_by_test_is_rejected(project: Path) -> None:
+    code = "def test_case():\n    assert CustomDictionary()"
+    with pytest.raises(GeneratedCodeError, match="app.models.custom_dictionary.CustomDictionary"):
+        validate_generated_test(
+            gen(code, ["from app.models.custom_dictionary import CustomDictionary"]),
+            CASE, {"app"}, "pytest", root=project, local_packages={"app"},
+        )
+
+
+def test_invented_project_name_used_by_test_is_rejected(project: Path) -> None:
+    code = "def test_case():\n    assert TextMatch()"
+    with pytest.raises(GeneratedCodeError, match="app.models.dictionary.TextMatch"):
+        validate_generated_test(
+            gen(code, ["from app.models.dictionary import TextMatch"]),
+            CASE, {"app"}, "pytest", root=project, local_packages={"app"},
+        )
+
+
+def test_real_project_imports_are_kept_and_unused_invented_ones_dropped(project: Path) -> None:
+    code = "def test_case():\n    assert CustomDictionary()"
+    test = validate_generated_test(
+        gen(code, [
+            "from app.models.dictionary import CustomDictionary",
+            "from app.models import dictionary",
+            "from app.schemas.dictionary import DictionaryPayload",
+            "from sqlalchemy.ext.asyncio import create_async_session",
+        ]),
+        CASE, {"app", "sqlalchemy"}, "pytest", root=project, local_packages={"app"},
+    )
+    assert test.imports == ["from app.models.dictionary import CustomDictionary"]
+
+
+def test_plain_import_statements_are_checked(project: Path) -> None:
+    ok = validate_generated_test(
+        gen("def test_case():\n    import json\n    assert app.models.dictionary and json", ["import app.models.dictionary"]),
+        CASE, {"app"}, "pytest", root=project, local_packages={"app"},
+    )
+    assert "import app.models.dictionary" in ok.imports and "import json" in ok.imports
+    with pytest.raises(GeneratedCodeError, match="app.models.inexistente"):
+        validate_generated_test(
+            gen("def test_case():\n    assert app", ["import app.models.inexistente"]),
+            CASE, {"app"}, "pytest", root=project, local_packages={"app"},
+        )
+
+
+
+@pytest.mark.asyncio
+async def test_unexpected_validation_error_rejects_only_that_case(repo: Path, monkeypatch) -> None:
+    import app.automation.service as service_module
+
+    real = service_module.validate_generated_test
+    calls = {"n": 0}
+
+    def flaky(*args, **kwargs):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise AttributeError("bug interno")
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(service_module, "validate_generated_test", flaky)
+    async with client() as c:
+        design = await make_design(c, repo)
+        case_ids = [case["id"] for case in design["cases"]]
+        with (
+            patch("app.automation.service.ollama_client.health_check", new_callable=AsyncMock) as check,
+            patch("app.agents.automation_engineer.ollama_client.chat", new_callable=AsyncMock) as chat,
+        ):
+            check.return_value = True
+            chat.side_effect = engineer_model
+            created = await c.post(
+                "/automation-proposals",
+                json={"design_id": design["id"], "case_ids": case_ids, "requested_by": "ana"},
+            )
+    body = created.json()
+    assert created.status_code == 201
+    assert body["status"] == "partial"
+    assert body["summary"]["tests_generated"] == len(case_ids) - 1
+    assert "erro interno na validação (AttributeError)" in body["rejected"][0]["reason"]
+
+
+def test_project_test_context_prefers_conftest_and_api_test_for_routes(tmp_path: Path) -> None:
+    from app.automation.codegen import project_test_context
+
+    (tmp_path / "tests" / "generated").mkdir(parents=True)
+    (tmp_path / "tests" / "conftest.py").write_text("import os\nos.environ['DATABASE_URL'] = 'sqlite://'\n", encoding="utf-8")
+    (tmp_path / "tests" / "test_math.py").write_text("def test_x():\n    assert 1\n", encoding="utf-8")
+    (tmp_path / "tests" / "test_api.py").write_text(
+        "from fastapi.testclient import TestClient\nAPI_KEY = 'abc123segredo'\n", encoding="utf-8"
+    )
+    (tmp_path / "tests" / "generated" / "test_ap_x.py").write_text("TestClient\n", encoding="utf-8")
+    files = ["tests/conftest.py", "tests/test_math.py", "tests/test_api.py", "tests/generated/test_ap_x.py"]
+    unit = {"kind": "route", "file": "app/routes.py", "existing_test_references": []}
+    context = project_test_context(tmp_path, unit, files)
+    assert context.startswith("# arquivo: tests/conftest.py")
+    assert "# arquivo: tests/test_api.py" in context and "test_ap_x" not in context
+    assert "abc123segredo" not in context  # segredos redigidos
+    assert project_test_context(tmp_path, unit, []) is None
+
+
+def test_testclient_without_with_produces_warning() -> None:
+    imports = ["from fastapi.testclient import TestClient", "from pkg.core import app"]
+    loose = validate_generated_test(
+        gen("def test_case():\n    assert TestClient(app).get('/x').status_code == 200", imports),
+        CASE, PACKAGES, "pytest",
+    )
+    scoped = validate_generated_test(
+        gen("def test_case():\n    with TestClient(app) as client:\n        assert client.get('/x').status_code == 200", imports),
+        CASE, PACKAGES, "pytest",
+    )
+    assert any("lifespan" in w for w in loose.warnings)
+    assert not scoped.warnings
+
+
+def test_obvious_missing_imports_are_added() -> None:
+    code = (
+        "def test_case():\n"
+        "    buffer = io.BytesIO(b'x')\n"
+        "    with pytest.raises(TypeError):\n"
+        "        soma(buffer, 1)"
+    )
+    test = validate_generated_test(gen(code), CASE, PACKAGES, "pytest", unit_import="from pkg.core import soma")
+    assert set(test.imports) == {"import io", "import pytest", "from pkg.core import soma"}
+
+
+def test_bare_module_name_in_imports_becomes_import_line() -> None:
+    test = validate_generated_test(
+        gen("def test_case():\n    with pytest.raises(TypeError):\n        soma('a', 1)", ["pytest", "from pkg.core import soma"]),
+        CASE, PACKAGES, "pytest",
+    )
+    assert "import pytest" in test.imports
+
+
+def test_unknown_names_still_rejected_when_not_fixable() -> None:
+    with pytest.raises(GeneratedCodeError, match="normalize_text"):
+        validate_generated_test(
+            gen("def test_case():\n    assert normalize_text('a')"), CASE, PACKAGES, "pytest",
+            unit_import="from pkg.core import soma",
+        )

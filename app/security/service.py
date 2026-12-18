@@ -12,7 +12,7 @@ from app.core.ollama import OllamaError, ollama_client
 from app.repositories.inspector import RepositoryInspector
 from app.security.rules import SEVERITIES, SEVERITY_ORDER, code_excerpt, scan_repository
 from app.storage.audit_store import SecurityScanStore
-from app.test_design.service import coverage
+from app.test_design.service import CASE_STATUS, coverage
 from app.test_design.units import CodeUnit, extract_units
 
 TRIAGE_BATCH = 2
@@ -60,6 +60,7 @@ def case_template(finding: dict[str, Any], unit: CodeUnit) -> dict[str, Any] | N
         "priority": PRIORITY_BY_SEVERITY[finding["severity"]],
         "security_finding_id": finding["id"],
         "rule": rule,
+        "status": CASE_STATUS,
     }
     if rule == "sql-injection":
         param = _parameter(finding, unit, "variables")

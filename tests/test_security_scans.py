@@ -10,6 +10,7 @@ from app.orchestration.quality_gate import GateInput, QualityGateEvaluator
 from app.repositories.inspector import RepositoryInspector
 from app.security.rules import dependency_findings, is_dynamic_string, scan_repository
 from app.security.service import case_template, gate_summary, parse_triage, to_markdown
+from app.test_design.service import CASE_STATUS
 from app.test_design.units import CodeUnit
 
 import ast
@@ -307,6 +308,7 @@ async def test_api_end_to_end_with_cases_dismissal_and_qa_run_link(repo: Path, t
         scan = created.json()
         report = await c.get(f"/security-scans/{scan['id']}/report")
         design = await c.get(f"/test-designs/{scan['design_id']}")
+        exported = await c.get(f"/test-designs/{scan['design_id']}/export?format=markdown")
         listed = await c.get("/security-scans")
 
         critical = [f for f in scan["findings"] if f["severity"] == "critica"]
@@ -337,6 +339,8 @@ async def test_api_end_to_end_with_cases_dismissal_and_qa_run_link(repo: Path, t
 
     cases = design.json()["cases"]
     assert design.status_code == 200 and design.json()["source"] == "security-tester"
+    assert exported.status_code == 200 and "Segurança" in exported.text
+    assert all(c["status"] == CASE_STATUS for c in cases)
     assert {c["rule"] for c in cases} == {
         "sql-injection", "path-traversal", "route-without-auth", "upload-without-size-limit", "cors-wildcard"
     }

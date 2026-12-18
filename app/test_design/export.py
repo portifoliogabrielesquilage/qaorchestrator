@@ -2,6 +2,8 @@
 
 from typing import Any
 
+from app.test_design.service import CASE_STATUS
+
 TYPE_LABEL = {"positivo": "Positivo", "negativo": "Negativo", "borda": "Borda", "seguranca": "Segurança"}
 
 
@@ -77,5 +79,5 @@ def to_markdown(design: dict[str, Any]) -> str:
             lines += ["**Passos:**", ""] + [f"{i}. {step}" for i, step in enumerate(c["steps"], 1)] + [""]
             if c["test_data"]:
                 lines += ["**Dados:**", ""] + [f"- {d}" for d in c["test_data"]] + [""]
-            lines += [f"**Resultado esperado:** {c['expected_result']}", "", f"_Status: {c['status']}_", ""]
+            lines += [f"**Resultado esperado:** {c['expected_result']}", "", f"_Status: {c.get('status', CASE_STATUS)}_", ""]
     return "\n".join(lines).rstrip() + "\n"

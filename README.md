@@ -8,7 +8,7 @@ sustentada por uma evidência rastreável.
 Feito com **FastAPI**, usando modelos locais via **Ollama**. Por padrão é o
 `qwen3:4b-instruct`, que roda em CPU. Nenhum código sai da sua máquina.
 
-> Status: **Fases 1 a 7 concluídas** (incluindo Bug Investigator e Security Tester), com 172 testes automatizados passando.
+> Status: **Fases 1 a 7 concluídas** (incluindo Bug Investigator e Security Tester), com 193 testes automatizados passando. Fase 8 (QA Reviewer) em andamento.
 > Projeto em desenvolvimento ativo.
 
 ---
@@ -44,6 +44,7 @@ princípio oposto:
 | **Test Designer** | Casos de teste estruturados (JSON Schema) a partir do código, com cobertura e lacunas; exporta JSON e Markdown |
 | **Automation Engineer** | Converte casos escolhidos por você em testes Pytest ou Playwright, com validação estática, entregues como diff |
 | **Bug Investigator** | A partir de uma falha relatada (descrição, saída de teste, log), localiza o código, consulta o Git e propõe hipóteses de causa raiz com citações verificadas |
+| **QA Reviewer** | Revisa testes gerados contra o caso e o código (regras + modelo), com veredito por teste e correções sugeridas validadas |
 | **Security Tester** | Análise estática por regras (código, rotas/autenticação, dependências), triagem dos achados pelo modelo, casos de teste de segurança e integração com o Quality Gate |
 
 ## Fluxo
@@ -114,13 +115,14 @@ Mais exemplos, incluindo Test Designer e Automation Engineer, estão em
 | Casos de teste | `POST /test-designs`, `GET /test-designs/{id}/export?format=markdown\|json` |
 | Automação | `POST /automation-proposals`, `GET /automation-proposals/{id}/diff` |
 | Investigação | `POST /bug-investigations`, `GET /bug-investigations/{id}/report` |
+| Revisão | `POST /reviews`, `GET /reviews/{id}/report`, `GET /reviews/{id}/diff` |
 | Segurança | `POST /security-scans`, `GET /security-scans/{id}/report`, `POST /security-scans/{id}/findings/{fid}/dismiss` |
 
 ## Estrutura
 
 ```text
 app/
-├── agents/          # QA Analyst, Test Designer, Automation Engineer, Bug Investigator, Security Tester
+├── agents/          # QA Analyst, Test Designer, Automation Engineer, Bug Investigator, Security Tester, QA Reviewer
 ├── api/             # rotas FastAPI por domínio
 ├── automation/      # validação estática (AST), montagem de arquivos e diffs
 ├── core/            # configuração, cliente Ollama, auditoria, métricas
@@ -128,6 +130,7 @@ app/
 ├── investigation/   # Bug Investigator: localização da falha, trechos de código, histórico Git
 ├── orchestration/   # orquestrador, planejador e Quality Gate
 ├── repositories/    # inspeção segura e redação de segredos
+├── review/          # QA Reviewer: regras de revisão, opinião do modelo e correções
 ├── security/        # Security Tester: regras estáticas, triagem, casos e relatório
 ├── storage/         # persistência SQLite
 └── test_design/     # extração de unidades, geração e exportação de casos
@@ -152,7 +155,7 @@ A suíte usa um modelo simulado e um banco temporário, então roda sem Ollama.
 - [x] **6**: Automation Engineer
 - [x] **7a**: Bug Investigator
 - [x] **7b**: Security Tester
-- [ ] **8**: QA Reviewer
+- [ ] **8**: QA Reviewer (etapa 1, testes gerados, concluída; casos e relatórios a seguir)
 - [ ] **9**: orquestração multiagente (LangGraph) com interdependência entre agentes
 - [ ] **10**: memória e integrações
 - [ ] Suporte a outros provedores (Anthropic, OpenAI, Gemini) além do Ollama

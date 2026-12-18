@@ -270,6 +270,19 @@ curl -X POST http://127.0.0.1:8002/security-scans/SS-…/findings/SF-001/dismiss
 #   POST /qa-runs com "security_scan_id":"SS-…" (mesmo repositório)
 ```
 
+## QA Reviewer (Fase 8)
+
+```bash
+# Revisar uma proposta de automação (~1 min por teste; correções só onde as regras apontam)
+curl -X POST http://127.0.0.1:8002/reviews \
+  -H "Content-Type: application/json" \
+  -d '{"target_id":"AP-…","requested_by":"seu-nome"}'
+# Só regras, em segundos: "use_model": false
+
+curl -s http://127.0.0.1:8002/reviews/RV-…/report   # vereditos e motivos
+curl -s http://127.0.0.1:8002/reviews/RV-…/diff     # testes corrigidos aceitos
+```
+
 ## Observação sobre portas
 
 A porta `8000` estava ocupada por outra aplicação. A porta `8002` foi usada

@@ -9,6 +9,7 @@ from app.agents.automation_engineer import automation_engineer
 from app.test_design.units import full_route
 from app.automation.codegen import (
     GeneratedCodeError,
+    ValidatedTest,
     assemble_file,
     class_context,
     declared_dependencies,
@@ -35,6 +36,54 @@ class DesignNotFoundError(LookupError):
 
 class EngineerUnavailableError(RuntimeError):
     pass
+
+
+class TestGenerator:
+    """Contexto de geração de um repositório: usado pelo Automation Engineer e pelo QA Reviewer."""
+
+    __test__ = False
+
+    def __init__(self, inspector: RepositoryInspector, repository_path: str) -> None:
+        # A allowlist é verificada de novo: o repositório pode ter sido removido dela.
+        self.root = inspector.validate_path(repository_path)
+        self.local_packages = project_packages(self.root)
+        self.packages = self.local_packages | declared_dependencies(self.root)
+        inventory = inspector.inspect(str(self.root), max_files=500)
+        self.test_files = inventory.test_files
+        self.python_files = [
+            f.path for f in inventory.files if f.extension == ".py" and f.path not in inventory.test_files
+        ]
+        self.app_import = find_fastapi_app(self.root, self.python_files)
+
+    def resolve_unit(self, unit: dict[str, Any]) -> dict[str, Any]:
+        # Desenhos gerados antes da resolução de prefixos guardam só o caminho do decorador.
+        return {**unit, "route": full_route(self.root, self.python_files, unit)}
+
+    async def write(
+        self,
+        case: dict[str, Any],
+        unit: dict[str, Any],
+        framework: str,
+        review_feedback: list[str] | None = None,
+        previous_code: str | None = None,
+    ) -> str:
+        return await automation_engineer.write_test(
+            framework=framework,
+            case=case,
+            unit=unit,
+            module_import=module_import_for(unit),
+            app_import=self.app_import if unit["kind"] == "route" else None,
+            class_context=class_context(self.root, unit),
+            project_tests=project_test_context(self.root, unit, self.test_files),
+            review_feedback=review_feedback,
+            previous_code=previous_code,
+        )
+
+    def validate(self, raw: str, case: dict[str, Any], unit: dict[str, Any], framework: str) -> ValidatedTest:
+        return validate_generated_test(
+            raw, case, self.packages, framework, root=self.root, local_packages=self.local_packages,
+            unit_import=module_import_for(unit),
+        )
 
 
 class AutomationService:
@@ -67,14 +116,9 @@ class AutomationService:
         if len(wanted) > MAX_CASES:
             raise ValueError(f"Máximo de {MAX_CASES} casos por proposta.")
 
-        # A allowlist é verificada de novo: o repositório pode ter sido removido dela.
-        root = self.inspector.validate_path(design["repository_path"])
+        generator = TestGenerator(self.inspector, design["repository_path"])
+        root = generator.root
         units = {u["id"]: u for u in design["units"]}
-        local_packages = project_packages(root)
-        packages = local_packages | declared_dependencies(root)
-        inventory = self.inspector.inspect(str(root), max_files=500)
-        python_files = [f.path for f in inventory.files if f.extension == ".py" and f.path not in inventory.test_files]
-        app_import = find_fastapi_app(root, python_files)
 
         proposal_id = f"AP-{uuid.uuid4().hex[:12]}"
         tests, rejected, calls = [], [], []
@@ -93,24 +137,12 @@ class AutomationService:
             raise EngineerUnavailableError("Ollama não está disponível.")
 
         for case, unit in to_generate:
-            # Desenhos gerados antes da resolução de prefixos guardam só o caminho do decorador.
-            unit = {**unit, "route": full_route(root, python_files, unit)}
+            unit = generator.resolve_unit(unit)
             call_started = perf_counter()
             raw = ""
             try:
-                raw = await automation_engineer.write_test(
-                    framework=framework,
-                    case=case,
-                    unit=unit,
-                    module_import=module_import_for(unit),
-                    app_import=app_import if unit["kind"] == "route" else None,
-                    class_context=class_context(root, unit),
-                    project_tests=project_test_context(root, unit, inventory.test_files),
-                )
-                test = validate_generated_test(
-                    raw, case, packages, framework, root=root, local_packages=local_packages,
-                    unit_import=module_import_for(unit),
-                )
+                raw = await generator.write(case, unit, framework)
+                test = generator.validate(raw, case, unit, framework)
             except OllamaError as error:
                 rejected.append({"case_id": case["id"], "reason": str(error)})
                 calls.append({"case_id": case["id"], "status": "error",

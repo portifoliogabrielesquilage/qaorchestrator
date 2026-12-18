@@ -12,6 +12,7 @@ from app.api import runs as runs_api
 from app.api import automation as automation_api
 from app.api import bug_investigations as bug_investigations_api
 from app.api import case_designs as case_designs_api
+from app.api import reviews as reviews_api
 from app.api import security_scans as security_scans_api
 from app.core.audit import audit_log
 from app.core.config import settings
@@ -22,6 +23,7 @@ from app.execution.container import (
     build_automation_service,
     build_bug_investigation_service,
     build_orchestrator,
+    build_review_service,
     build_security_scan_service,
     build_test_design_service,
 )
@@ -54,6 +56,8 @@ bug_investigations_api.service = build_bug_investigation_service(executions_api.
 app.include_router(bug_investigations_api.router)
 security_scans_api.service = build_security_scan_service(executions_api.approval_service)
 app.include_router(security_scans_api.router)
+reviews_api.service = build_review_service(executions_api.approval_service)
+app.include_router(reviews_api.router)
 
 
 class QAAnalysisRequest(BaseModel):

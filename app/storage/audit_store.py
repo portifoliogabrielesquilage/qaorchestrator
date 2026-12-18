@@ -649,3 +649,58 @@ class SecurityScanStore(TestDesignStore):
             | {"by_severity": p["summary"]["by_severity"]}
             for p in (json.loads(row["payload"]) for row in rows)
         ]
+
+
+# Revisões do QA Reviewer (Fase 8) -----------------------------------------------------
+
+REVIEW_SCHEMA = """
+CREATE TABLE IF NOT EXISTS reviews (
+    id TEXT PRIMARY KEY,
+    created_at TEXT NOT NULL,
+    target_id TEXT NOT NULL,
+    requested_by TEXT NOT NULL,
+    status TEXT NOT NULL,
+    payload TEXT NOT NULL
+);
+"""
+
+
+class ReviewStore(AuditStore):
+    """Revisões do QA Reviewer, no mesmo banco da auditoria."""
+
+    def __init__(self, db_path: str | Path) -> None:
+        super().__init__(db_path)
+        with self._connect() as connection:
+            connection.executescript(REVIEW_SCHEMA)
+
+    def save_review(self, review: dict[str, Any]) -> None:
+        review.setdefault("created_at", utc_now())
+        with self._connect() as connection:
+            connection.execute(
+                "INSERT INTO reviews (id, created_at, target_id, requested_by, status, payload) "
+                "VALUES (?, ?, ?, ?, ?, ?)",
+                (
+                    review["id"],
+                    review["created_at"],
+                    review["target_id"],
+                    review["requested_by"],
+                    review["status"],
+                    json.dumps(review, ensure_ascii=False),
+                ),
+            )
+
+    def get_review(self, review_id: str) -> dict[str, Any] | None:
+        with self._connect() as connection:
+            row = connection.execute("SELECT payload FROM reviews WHERE id = ?", (review_id,)).fetchone()
+        return json.loads(row["payload"]) if row else None
+
+    def list_reviews(self, limit: int = 50) -> list[dict[str, Any]]:
+        with self._connect() as connection:
+            rows = connection.execute(
+                "SELECT payload FROM reviews ORDER BY created_at DESC LIMIT ?", (limit,)
+            ).fetchall()
+        return [
+            {k: p.get(k) for k in ("id", "created_at", "target_id", "requested_by", "status", "verdict")}
+            | {"by_verdict": p["summary"]["by_verdict"]}
+            for p in (json.loads(row["payload"]) for row in rows)
+        ]

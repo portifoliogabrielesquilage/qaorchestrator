@@ -1,0 +1,332 @@
+import ast
+import json
+from pathlib import Path
+from unittest.mock import AsyncMock, patch
+
+import pytest
+from httpx import ASGITransport, AsyncClient
+
+from app.api import reviews as reviews_api
+from app.main import app, repository_inspector
+from app.review.generated_tests import (
+    asserted_statuses,
+    expected_statuses,
+    http_calls,
+    review_test,
+    route_pattern,
+    verdict_for,
+)
+from app.review.service import combine_verdict, parse_model_review
+
+MAIN = '''from fastapi import FastAPI
+from pkg.items import router
+
+app = FastAPI()
+app.include_router(router, prefix="/api/items")
+'''
+
+ITEMS = '''from fastapi import APIRouter, HTTPException
+
+router = APIRouter()
+ITEMS = {}
+
+
+@router.post("", status_code=201)
+def create_item(item: dict):
+    if item["name"] in ITEMS:
+        raise HTTPException(status_code=409, detail="duplicado")
+    ITEMS[item["name"]] = item
+    return item
+
+
+@router.get("/{name}")
+def get_item(name: str):
+    if name not in ITEMS:
+        raise HTTPException(status_code=404, detail="não encontrado")
+    return ITEMS[name]
+'''
+
+UNIT_CREATE = {"id": "U-001", "kind": "route", "file": "pkg/items.py", "symbol": "create_item", "line_start": 7,
+               "line_end": 12, "signature": "def create_item(item: dict)", "route": "POST /api/items",
+               "snippet": "def create_item(item: dict): ...", "docstring": None}
+UNIT_GET = {**UNIT_CREATE, "id": "U-002", "symbol": "get_item", "line_start": 15, "line_end": 19,
+            "signature": "def get_item(name: str)", "route": "GET /api/items/{name}"}
+
+
+def fn(code: str) -> ast.FunctionDef:
+    return ast.parse(code).body[0]  # type: ignore[return-value]
+
+
+def case(**fields) -> dict:
+    return {"id": "TC-001", "unit_id": "U-001", "title": "t", "type": "negativo", "preconditions": [],
+            "steps": [], "test_data": [], "expected_result": "", **fields}
+
+
+def rules(code: str, case_fields: dict, unit: dict = UNIT_CREATE) -> list[str]:
+    return [i["rule"] for i in review_test(fn(code), case(**case_fields), unit)]
+
+
+# Regras ----------------------------------------------------------------------------------
+
+
+def test_helpers_extract_statuses_calls_and_route_patterns() -> None:
+    f = fn("def t():\n    r = client.get(f'/api/items/{name}?x=1')\n    assert r.status_code in [404, 400]\n")
+    assert asserted_statuses(f) == {404, 400}
+    assert http_calls(f) == [("GET", "/api/items/X")]
+    assert expected_statuses("Erro 409: nome já existe") == {409}
+    method, pattern = route_pattern("GET /api/items/{name}")
+    assert method == "GET" and pattern.match("/api/items/X") and not pattern.match("/api/items/X/y")
+
+
+def test_good_test_is_approved() -> None:
+    code = (
+        "def t():\n    with TestClient(app) as client:\n"
+        "        client.post('/api/items', json={'name': 'a'})\n"
+        "        r = client.post('/api/items', json={'name': 'a'})\n"
+        "        assert r.status_code == 409\n        assert r.json()['detail'] == 'duplicado'\n"
+    )
+    assert rules(code, {"expected_result": "Retorna 409 por nome duplicado"}) == []
+
+
+@pytest.mark.parametrize(("code", "case_fields", "unit", "expected"), [
+    ("def t():\n    client.post('/api/items')\n", {}, UNIT_CREATE, ["no-assertion"]),
+    ("def t():\n    r = client.post('/api/items')\n    assert r\n", {}, UNIT_CREATE, ["weak-assertion"]),
+    ("def t():\n    r = client.post('/api/items')\n    assert r.status_code == 200\n",
+     {"expected_result": "Erro 409"}, UNIT_CREATE, ["status-mismatch", "missing-precondition"]),
+    ("def t():\n    r = client.post('/api/items')\n    assert r.json() == {}\n",
+     {"expected_result": "Status 201"}, UNIT_CREATE, ["status-not-checked"]),
+    ("def t():\n    r = client.get('/api/outra')\n    assert r.status_code == 200\n",
+     {}, UNIT_CREATE, ["route-mismatch"]),
+    ("def t():\n    x = 1\n    assert x == 1\n", {}, UNIT_CREATE, ["route-not-called"]),
+    ("def t():\n    with httpx.AsyncClient(app=app) as c:\n        r = c.post('/api/items')\n    assert r.status_code == 201\n",
+     {"expected_result": "201"}, UNIT_CREATE, ["async-client-in-sync-with"]),
+    ("def t():\n    with app.test_client() as c:\n        r = c.post('/api/items')\n    assert r.status_code == 201\n",
+     {"expected_result": "201"}, UNIT_CREATE, ["wrong-framework-client"]),
+    ("def t():\n    r = client.get('/api/items/a')\n    assert r.status_code == 200\n",
+     {"expected_result": "Retorna 200", "type": "positivo"}, UNIT_GET, ["missing-precondition"]),
+    ("def t():\n    r = client.post('/api/items', json={'name': 'x'})\n    assert r.status_code == 201\n",
+     {"expected_result": "201", "test_data": ['name = "abc OR 1=1"']}, UNIT_CREATE, ["test-data-missing"]),
+    ("def t():\n    r = client.post('/api/items')\n    assert r.status_code == 201\n",
+     {"expected_result": "Status 201; lança ValueError para nome vazio"}, UNIT_CREATE, ["exception-not-checked"]),
+    ("def t():\n    try:\n        r = client.post('/api/items')\n        assert r.status_code == 201\n    except Exception:\n        pass\n",
+     {"expected_result": "201"}, UNIT_CREATE, ["swallowed-exception"]),
+])
+def test_rules_flag_known_problems(code: str, case_fields: dict, unit: dict, expected: list[str]) -> None:
+    assert rules(code, case_fields, unit) == expected
+
+
+def test_verdicts_and_model_can_only_raise_approved_to_adjust() -> None:
+    reject = [{"rule": "x", "severity": "rejeitar", "message": ""}]
+    adjust = [{"rule": "y", "severity": "ajustar", "message": ""}]
+    assert verdict_for([]) == "aprovado" and verdict_for(adjust + reject) == "rejeitar"
+    divergent = {"adherence": "divergente", "issues": [], "explanation": ""}
+    assert combine_verdict([], divergent) == ("ajustar", "modelo")
+    assert combine_verdict([], {**divergent, "adherence": "aderente"}) == ("aprovado", "modelo")
+    assert combine_verdict(adjust, {**divergent, "adherence": "aderente"}) == ("ajustar", "regras")
+    assert combine_verdict(reject, divergent)[0] == "rejeitar"
+
+
+def test_parse_model_review_validates_and_redacts() -> None:
+    raw = json.dumps({"adherence": "parcial", "issues": ["usa token sk-abcdefghijklmnopqrstu", " "], "explanation": "ok"})
+    parsed = parse_model_review(raw)
+    assert parsed["adherence"] == "parcial" and len(parsed["issues"]) == 1
+    assert "sk-abcdefghijklmnopqrstu" not in parsed["issues"][0]
+    with pytest.raises(ValueError):
+        parse_model_review('{"adherence": "talvez"}')
+
+
+# Serviço e API -------------------------------------------------------------------------
+
+BAD_TEST = '''def test_tc_001():
+    """TC-001 (positivo): Buscar item"""
+    with TestClient(app) as client:
+        response = client.get('/api/items/a')
+        assert response.status_code == 200
+'''
+GOOD_TEST = '''def test_tc_002():
+    """TC-002 (negativo): Item inexistente"""
+    with TestClient(app) as client:
+        response = client.get('/api/items/nada')
+        assert response.status_code == 404
+'''
+FIXED = {
+    "imports": ["from fastapi.testclient import TestClient", "from main import app"],
+    "test_code": (
+        "def test_case():\n    with TestClient(app) as client:\n"
+        "        client.post('/api/items', json={'name': 'a'})\n"
+        "        response = client.get('/api/items/a')\n"
+        "        assert response.status_code == 200\n        assert response.json()['name'] == 'a'\n"
+    ),
+}
+
+
+@pytest.fixture
+def repo(tmp_path: Path) -> Path:
+    root = tmp_path / "svc"
+    (root / "pkg").mkdir(parents=True)
+    (root / "pkg" / "__init__.py").write_text("", encoding="utf-8")
+    (root / "main.py").write_text(MAIN, encoding="utf-8")
+    (root / "pkg" / "items.py").write_text(ITEMS, encoding="utf-8")
+    repository_inspector.allowed_roots = [root]
+    return root
+
+
+def save_proposal(root: Path, suffix: str) -> str:
+    store = reviews_api.service.artifacts
+    design_id, proposal_id = f"TD-{suffix}", f"AP-{suffix}"
+    store.save_design({
+        "id": design_id, "repository_path": str(root), "requested_by": "ana", "status": "completed",
+        "summary": {}, "units": [UNIT_GET],
+        "cases": [
+            case(id="TC-001", unit_id="U-002", type="positivo", expected_result="Retorna 200 com o item"),
+            case(id="TC-002", unit_id="U-002", expected_result="Erro 404"),
+        ],
+    })
+    content = "from fastapi.testclient import TestClient\nfrom main import app\n\n\n" + BAD_TEST + "\n\n" + GOOD_TEST
+    store.save_proposal({
+        "id": proposal_id, "design_id": design_id, "repository_path": str(root), "requested_by": "ana",
+        "status": "completed", "framework": "pytest", "base_url": None, "summary": {},
+        "tests": [{"case_id": "TC-001", "function": "test_tc_001", "warnings": []},
+                  {"case_id": "TC-002", "function": "test_tc_002", "warnings": []}],
+        "files": [{"path": "tests/generated/test_x.py", "content": content}],
+    })
+    return proposal_id
+
+
+def client() -> AsyncClient:
+    return AsyncClient(transport=ASGITransport(app=app), base_url="http://test")
+
+
+def fake_model(*, system_prompt: str, user_prompt: str, max_output_tokens: int, response_schema: dict) -> str:
+    if "revisor de QA" in system_prompt:
+        payload = json.loads(user_prompt.split("\n", 2)[2])
+        adherence = "parcial" if payload["caso"]["id"] == "TC-001" else "aderente"
+        return json.dumps({"adherence": adherence, "issues": ["não cria o item antes"], "explanation": "e"})
+    assert "revisao" in user_prompt and "problemas_encontrados" in user_prompt
+    return json.dumps(FIXED)
+
+
+@pytest.mark.asyncio
+async def test_review_proposal_with_model_and_accepted_fix(repo: Path) -> None:
+    proposal_id = save_proposal(repo, "a1a1a1a1a1a1")
+    async with client() as c:
+        with (
+            patch("app.review.service.ollama_client.health_check", new_callable=AsyncMock) as check,
+            patch("app.agents.qa_reviewer.ollama_client.chat", new_callable=AsyncMock) as chat,
+        ):
+            check.return_value = True
+            chat.side_effect = fake_model
+            created = await c.post("/reviews", json={"target_id": proposal_id, "requested_by": "ana"})
+        review = created.json()
+        report = await c.get(f"/reviews/{review['id']}/report")
+        diff = await c.get(f"/reviews/{review['id']}/diff")
+        listed = await c.get("/reviews")
+
+    assert created.status_code == 201 and review["id"].startswith("RV-")
+    first, second = review["items"]
+    assert first["verdict"] == "ajustar" and [i["rule"] for i in first["issues"]] == ["missing-precondition"]
+    assert first["suggestion"]["status"] == "aceita" and first["suggestion"]["issues_after"] == []
+    assert second["verdict"] == "aprovado" and second["suggestion"] is None
+    assert review["summary"]["by_verdict"] == {"aprovado": 1, "ajustar": 1, "rejeitar": 0}
+    assert review["verdict"] == "ajustar"
+    assert chat.await_count == 3  # 2 revisões + 1 correção
+    assert diff.status_code == 200 and "test_rv_" in diff.text and "client.post('/api/items'" in diff.text
+    assert "Testes corrigidos por sugestão do QA Reviewer" in diff.text
+    assert "TC-001 · ⚠️ ajustar" in report.text and "Correção sugerida:** aceita" in report.text
+    assert listed.json()[0]["id"] == review["id"]
+
+
+@pytest.mark.asyncio
+async def test_fix_that_does_not_improve_is_discarded(repo: Path) -> None:
+    proposal_id = save_proposal(repo, "b2b2b2b2b2b2")
+    same = {"imports": FIXED["imports"], "test_code": "def test_case():\n    with TestClient(app) as client:\n"
+            "        r = client.get('/api/items/a')\n        assert r.status_code == 200\n"}
+
+    def model(**kwargs) -> str:
+        if "revisor de QA" in kwargs["system_prompt"]:
+            return json.dumps({"adherence": "aderente", "issues": [], "explanation": "e"})
+        return json.dumps(same)
+
+    async with client() as c:
+        with (
+            patch("app.review.service.ollama_client.health_check", new_callable=AsyncMock) as check,
+            patch("app.agents.qa_reviewer.ollama_client.chat", new_callable=AsyncMock) as chat,
+        ):
+            check.return_value = True
+            chat.side_effect = model
+            review = (await c.post("/reviews", json={"target_id": proposal_id, "requested_by": "ana"})).json()
+        no_diff = await c.get(f"/reviews/{review['id']}/diff")
+    assert review["items"][0]["suggestion"]["status"] == "descartada"
+    assert review["files"] == [] and no_diff.status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_rules_only_review_and_errors(repo: Path) -> None:
+    proposal_id = save_proposal(repo, "c3c3c3c3c3c3")
+    async with client() as c:
+        with patch("app.agents.qa_reviewer.ollama_client.chat", new_callable=AsyncMock) as chat:
+            rules_only = await c.post("/reviews", json={"target_id": proposal_id, "requested_by": "ana", "use_model": False})
+        missing = await c.post("/reviews", json={"target_id": "AP-000000000000", "requested_by": "ana", "use_model": False})
+        bad_id = await c.post("/reviews", json={"target_id": "XX-123", "requested_by": "ana"})
+        not_found = await c.get("/reviews/RV-000000000000")
+        with patch("app.review.service.ollama_client.health_check", new_callable=AsyncMock) as check:
+            check.return_value = False
+            down = await c.post("/reviews", json={"target_id": proposal_id, "requested_by": "ana"})
+    body = rules_only.json()
+    assert rules_only.status_code == 201 and chat.await_count == 0
+    assert [i["verdict"] for i in body["items"]] == ["ajustar", "aprovado"] and body["model"] is None
+    assert missing.status_code == 404
+    assert bad_id.status_code == 422
+    assert not_found.status_code == 404
+    assert down.status_code == 503
+
+
+@pytest.mark.asyncio
+async def test_model_only_problem_gets_no_generated_fix(repo: Path) -> None:
+    proposal_id = save_proposal(repo, "d4d4d4d4d4d4")
+
+    def model(**kwargs) -> str:
+        assert "revisor de QA" in kwargs["system_prompt"], "não deve pedir correção ao Automation Engineer"
+        payload = json.loads(kwargs["user_prompt"].split("\n", 2)[2])
+        adherence = "divergente" if payload["caso"]["id"] == "TC-002" else "aderente"
+        return json.dumps({"adherence": adherence, "issues": ["x"] if adherence != "aderente" else [], "explanation": "e"})
+
+    async with client() as c:
+        with (
+            patch("app.review.service.ollama_client.health_check", new_callable=AsyncMock) as check,
+            patch("app.agents.qa_reviewer.ollama_client.chat", new_callable=AsyncMock) as chat,
+            patch("app.review.service.ReviewService._suggest_test_fix", new_callable=AsyncMock) as fix,
+        ):
+            check.return_value = True
+            chat.side_effect = model
+            fix.return_value = ({"status": "descartada", "reason": "r", "code": None, "issues_after": []}, None)
+            review = (await c.post("/reviews", json={"target_id": proposal_id, "requested_by": "ana"})).json()
+    tc1, tc2 = review["items"]
+    assert tc1["suggestion"]["status"] == "descartada"  # regra apontou: correção tentada
+    assert tc2["verdict"] == "ajustar" and tc2["verdict_source"] == "modelo"
+    assert tc2["suggestion"]["status"] == "não gerada" and fix.await_count == 1
+
+
+def test_declared_status_rule_checks_setup_calls(repo: Path) -> None:
+    from app.review.generated_tests import project_routes
+
+    routes = project_routes(repo, ["main.py", "pkg/items.py"])
+    assert {(m, p.pattern, s) for m, p, s in routes} == {
+        ("POST", "^/api/items/?$", 201), ("GET", "^/api/items/[^/]+/?$", 200),
+    }
+    code = (
+        "def t():\n    with TestClient(app) as client:\n"
+        "        created = client.post('/api/items', json={'name': 'a'})\n"
+        "        assert created.status_code == 200\n"
+        "        r = client.get('/api/items/a')\n        assert r.status_code == 200\n"
+        "        assert r.json()['name'] == 'a'\n"
+    )
+    found = review_test(fn(code), case(unit_id="U-002", type="positivo", expected_result="200"), UNIT_GET, routes)
+    assert [(i["rule"], i["severity"]) for i in found] == [("declared-status-mismatch", "rejeitar")]
+    assert "POST /api/items" in found[0]["message"] and "201" in found[0]["message"]
+    # Status de erro (404, 409) vêm de HTTPException e não são comparados com o declarado.
+    error = "def t():\n    r = client.post('/api/items', json={})\n    assert r.status_code == 409\n"
+    assert review_test(fn(error), case(expected_result="409"), UNIT_CREATE, routes) == [
+        i for i in review_test(fn(error), case(expected_result="409"), UNIT_CREATE, routes)
+        if i["rule"] != "declared-status-mismatch"
+    ]

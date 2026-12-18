@@ -215,3 +215,17 @@ Foram incluídos como critérios formais de conclusão:
 - Corrigida a redação de segredos em atribuição anotada (`chave: str = "valor"`),
   que vazava o valor (afetava também o QA Analyst).
 - Suíte: 172 testes.
+
+## 2026-12-18 — Fase 8, etapa 1: QA Reviewer de testes gerados
+
+- Criado `POST /reviews` para propostas `AP-…`: veredito por teste (aprovado,
+  ajustar, rejeitar) por regras determinísticas, opinião do modelo (só eleva
+  aprovado para ajustar) e correção sugerida pelo Automation Engineer, aceita
+  só se reduzir os problemas apontados pelas regras.
+- Regra `declared-status-mismatch`: lê o `status_code` declarado de todas as
+  rotas do projeto e confere toda chamada do teste.
+- Gerador de testes extraído para `TestGenerator`, compartilhado entre
+  Automation Engineer e QA Reviewer.
+- Validação real em 2 rodadas no `eclipsee_backend` (26,8 → 10,8 min; correções
+  inventadas eliminadas).
+- Suíte: 193 testes.

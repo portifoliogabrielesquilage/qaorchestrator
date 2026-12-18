@@ -12,6 +12,7 @@ from app.orchestration.orchestrator import (
     QAOrchestrator,
     RunNotFoundError,
     RunStateError,
+    SecurityScanLinkError,
 )
 from app.repositories.inspector import RepositoryAccessError
 
@@ -44,6 +45,8 @@ class QARunCreate(BaseModel):
     verifications: list[VerificationRequest] | None = Field(default=None, max_length=10)
     include_context_analysis: bool = True
     include_final_analysis: bool = True
+    # Análise do Security Tester (SS-*) do mesmo repositório considerada pelo Quality Gate.
+    security_scan_id: str | None = Field(default=None, max_length=40)
 
 
 class QARunView(BaseModel):
@@ -103,11 +106,14 @@ async def create_qa_run(body: QARunCreate, response: Response) -> QARunView:
                 ),
                 "include_context_analysis": body.include_context_analysis,
                 "include_final_analysis": body.include_final_analysis,
+                "security_scan_id": body.security_scan_id,
             },
             request_id=request_id,
         )
     except RepositoryAccessError as error:
         raise HTTPException(status_code=403, detail=str(error)) from error
+    except SecurityScanLinkError as error:
+        raise HTTPException(status_code=400, detail=str(error)) from error
     try:
         run = await service.advance(run["id"], request_id)
     except ExecutorBusyError as error:

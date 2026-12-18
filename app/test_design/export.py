@@ -2,7 +2,7 @@
 
 from typing import Any
 
-TYPE_LABEL = {"positivo": "Positivo", "negativo": "Negativo", "borda": "Borda"}
+TYPE_LABEL = {"positivo": "Positivo", "negativo": "Negativo", "borda": "Borda", "seguranca": "Segurança"}
 
 
 def _cell(text: Any) -> str:

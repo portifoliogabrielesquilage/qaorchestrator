@@ -198,3 +198,20 @@ Foram incluídos como critérios formais de conclusão:
   vence parametrizada; trecho do símbolo a partir da definição), o relatório
   apontou o trecho certo da falha de importação.
 - Suíte: 156 testes.
+
+## 2026-12-18 — Fase 7b: Security Tester
+
+- Criado `POST /security-scans`: regras determinísticas (AST, sem executar
+  nada) para código, rotas/autenticação (FastAPI), CORS, upload e
+  dependências; achados `SF-…` com `arquivo:linha`, severidade, CWE e
+  evidência redigida.
+- Triagem dos achados pelo modelo local (provável / possível falso positivo /
+  incerto), em lotes de 2 com nova tentativa por achado; não altera severidade
+  nem gate.
+- Casos de teste de segurança por modelos fixos para achados em rotas, salvos
+  como desenho `TD-…` utilizável pelo Automation Engineer.
+- Quality Gate `qg-2`: `POST /qa-runs` aceita `security_scan_id`; crítico aberto
+  → FAIL, alto aberto → INCONCLUSIVE. Descarte humano com `X-Approval-Token`.
+- Corrigida a redação de segredos em atribuição anotada (`chave: str = "valor"`),
+  que vazava o valor (afetava também o QA Analyst).
+- Suíte: 172 testes.

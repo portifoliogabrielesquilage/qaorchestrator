@@ -14,13 +14,20 @@ INCONCLUSIVE
 PASS
   - todas as verificações obrigatórias (ao menos uma) têm evidência EV-* com
     exit_code == 0, timed_out == false e repository_modified == false.
+
+Segurança (qg-2, só quando a sessão aponta uma análise SS-*):
+  - achado aberto de severidade crítica -> FAIL;
+  - achado aberto de severidade alta -> INCONCLUSIVE (precisa de revisão humana);
+  - análise apontada não encontrada -> INCONCLUSIVE;
+  - média e baixa só aparecem no resumo de segurança.
+  "Aberto" = não descartado por humano. A triagem do modelo não conta.
 """
 
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any
 
-RULES_VERSION = "qg-1"
+RULES_VERSION = "qg-2"
 
 CRITICAL_POLICY_FAILURES = ("revalidação", "comando divergente")
 
@@ -45,6 +52,7 @@ class GateResult:
     required_passed: int = 0
     rules_version: str = RULES_VERSION
     evaluated_at: str = ""
+    security: dict[str, Any] | None = None
 
     def as_dict(self) -> dict[str, Any]:
         return {
@@ -55,6 +63,7 @@ class GateResult:
             "required_passed": self.required_passed,
             "rules_version": self.rules_version,
             "evaluated_at": self.evaluated_at,
+            "security": self.security,
             "deterministic": True,
         }
 
@@ -86,9 +95,36 @@ def _passed(item: GateInput) -> bool:
     return item.evidence is not None and not _evidence_failures(item)
 
 
+def _security_reasons(security: dict[str, Any] | None) -> tuple[list[dict[str, Any]], list[dict[str, Any]], dict[str, Any] | None]:
+    """(falhas, pendências de revisão, resumo) a partir do resumo da análise de segurança."""
+    if security is None:
+        return [], [], None
+    base = {"command": None, "request_id": None, "evidence_id": None, "scan_id": security["scan_id"]}
+    if security.get("missing"):
+        review = [{**base, "rule": "security_scan_missing",
+                   "detail": f"Análise de segurança {security['scan_id']} não encontrada."}]
+        return [], review, {"scan_id": security["scan_id"], "missing": True}
+    findings = security["open_findings"]
+    counts = {s: sum(1 for f in findings if f["severity"] == s) for s in ("critica", "alta", "media", "baixa")}
+    failures = [
+        {**base, "rule": "security_critical", "finding_id": f["id"],
+         "detail": f"Achado crítico aberto: {f['rule']} em {f['file']}:{f['line']}."}
+        for f in findings if f["severity"] == "critica"
+    ]
+    review = [
+        {**base, "rule": "security_review", "finding_id": f["id"],
+         "detail": f"Achado de severidade alta aguardando revisão humana: {f['rule']} em {f['file']}:{f['line']}."}
+        for f in findings if f["severity"] == "alta"
+    ]
+    summary = {"scan_id": security["scan_id"], "open_by_severity": counts,
+               "dismissed": len(security.get("dismissed", []))}
+    return failures, review, summary
+
+
 class QualityGateEvaluator:
-    def evaluate(self, items: list[GateInput]) -> GateResult:
+    def evaluate(self, items: list[GateInput], security: dict[str, Any] | None = None) -> GateResult:
         now = datetime.now(UTC).isoformat()
+        security_failures, security_review, security_summary = _security_reasons(security)
         evidence_ids = [i.evidence["id"] for i in items if i.evidence]
 
         failures: list[dict[str, Any]] = []
@@ -116,7 +152,9 @@ class QualityGateEvaluator:
             required_total=len(required),
             required_passed=len(passed),
             evaluated_at=now,
+            security=security_summary,
         )
+        failures.extend(security_failures)
 
         if failures:
             result.verdict = "FAIL"
@@ -144,11 +182,11 @@ class QualityGateEvaluator:
                     "evidence_id": None,
                     "detail": "Nenhuma verificação obrigatória foi planejada.",
                 }
-            ]
+            ] + security_review
             return result
-        if missing:
+        if missing or security_review:
             result.verdict = "INCONCLUSIVE"
-            result.reasons = missing
+            result.reasons = missing + security_review
             return result
 
         result.verdict = "PASS"

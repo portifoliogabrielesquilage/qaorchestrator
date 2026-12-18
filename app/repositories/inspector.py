@@ -89,7 +89,7 @@ class RepositoryInspector:
         r"""(?ix)
         (?P<key>[\w.-]*(?:password|passwd|pwd|secret|token|api[_-]?key|apikey
             |private[_-]?key|access[_-]?key|credential)[\w.-]*)
-        (?P<sep>["']?\s*[:=](?!=)\s*)
+        (?P<sep>["']?\s*(?::\s*[\w.\[\], |]+?\s*)?[:=](?!=)\s*)
         (?:(?P<quote>["'])(?P<quoted>[^"'\n]*)(?P=quote)
           |(?P<bare>[^\s"',;)}\]]+))
         """

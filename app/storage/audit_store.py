@@ -585,3 +585,67 @@ class BugInvestigationStore(AuditStore):
             {k: p.get(k) for k in ("id", "created_at", "repository_path", "requested_by", "status", "citation_check")}
             for p in (json.loads(row["payload"]) for row in rows)
         ]
+
+
+# Análises de segurança (Fase 7b) ------------------------------------------------------
+
+SECURITY_SCAN_SCHEMA = """
+CREATE TABLE IF NOT EXISTS security_scans (
+    id TEXT PRIMARY KEY,
+    created_at TEXT NOT NULL,
+    repository_path TEXT NOT NULL,
+    requested_by TEXT NOT NULL,
+    status TEXT NOT NULL,
+    payload TEXT NOT NULL
+);
+"""
+
+
+class SecurityScanStore(TestDesignStore):
+    """Análises do Security Tester; os casos gerados vão para test_designs."""
+
+    def __init__(self, db_path: str | Path) -> None:
+        super().__init__(db_path)
+        with self._connect() as connection:
+            connection.executescript(SECURITY_SCAN_SCHEMA)
+
+    def save_scan(self, scan: dict[str, Any]) -> None:
+        scan.setdefault("created_at", utc_now())
+        with self._connect() as connection:
+            connection.execute(
+                "INSERT INTO security_scans (id, created_at, repository_path, requested_by, status, payload) "
+                "VALUES (?, ?, ?, ?, ?, ?)",
+                (
+                    scan["id"],
+                    scan["created_at"],
+                    scan["repository_path"],
+                    scan["requested_by"],
+                    scan["status"],
+                    json.dumps(scan, ensure_ascii=False),
+                ),
+            )
+
+    def update_scan(self, scan: dict[str, Any]) -> None:
+        with self._connect() as connection:
+            connection.execute(
+                "UPDATE security_scans SET status = ?, payload = ? WHERE id = ?",
+                (scan["status"], json.dumps(scan, ensure_ascii=False), scan["id"]),
+            )
+
+    def get_scan(self, scan_id: str) -> dict[str, Any] | None:
+        with self._connect() as connection:
+            row = connection.execute(
+                "SELECT payload FROM security_scans WHERE id = ?", (scan_id,)
+            ).fetchone()
+        return json.loads(row["payload"]) if row else None
+
+    def list_scans(self, limit: int = 50) -> list[dict[str, Any]]:
+        with self._connect() as connection:
+            rows = connection.execute(
+                "SELECT payload FROM security_scans ORDER BY created_at DESC LIMIT ?", (limit,)
+            ).fetchall()
+        return [
+            {k: p.get(k) for k in ("id", "created_at", "repository_path", "requested_by", "status", "design_id")}
+            | {"by_severity": p["summary"]["by_severity"]}
+            for p in (json.loads(row["payload"]) for row in rows)
+        ]

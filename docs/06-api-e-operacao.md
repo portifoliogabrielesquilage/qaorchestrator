@@ -249,6 +249,27 @@ curl -X POST http://127.0.0.1:8002/bug-investigations \
 curl -s http://127.0.0.1:8002/bug-investigations/BI-…/report
 ```
 
+## Security Tester (Fase 7b)
+
+```bash
+# Varredura estática + triagem pelo modelo (lotes de 3 achados, ~1–2 min cada)
+curl -X POST http://127.0.0.1:8002/security-scans \
+  -H "Content-Type: application/json" \
+  -d '{"repository_path":"/caminho/do/repo","requested_by":"seu-nome"}'
+# Só as regras, sem modelo (segundos): "triage": false
+
+# Relatório em Markdown; os casos de teste ficam no desenho TD-… (design_id)
+curl -s http://127.0.0.1:8002/security-scans/SS-…/report
+
+# Descartar falso positivo ou risco aceito (decisão humana, com token)
+curl -X POST http://127.0.0.1:8002/security-scans/SS-…/findings/SF-001/dismiss \
+  -H "X-Approval-Token: $APPROVAL_TOKEN" -H "Content-Type: application/json" \
+  -d '{"decided_by":"seu-nome","reason":"nomes de coluna montados pelo próprio código"}'
+
+# Levar a análise ao Quality Gate de uma sessão de QA
+#   POST /qa-runs com "security_scan_id":"SS-…" (mesmo repositório)
+```
+
 ## Observação sobre portas
 
 A porta `8000` estava ocupada por outra aplicação. A porta `8002` foi usada

@@ -7,7 +7,7 @@ fundamentadas no código e no histórico do repositório, separando fato de
 hipótese. O sistema não executa nada (decisão de 15/12/2026, ver
 `07-decisoes-tecnicas.md`).
 
-O Security Tester, também previsto para a Fase 7, ainda não foi iniciado.
+O Security Tester, também da Fase 7, está documentado em [14-fase-7b.md](./14-fase-7b.md).
 
 ## Decisões de escopo (alinhadas com o usuário em 16/12/2026)
 
@@ -105,4 +105,4 @@ propagado". O relatório aponta o lugar certo para um humano confirmar.
 
 ## Status
 
-**Bug Investigator concluído.** Security Tester: planejado.
+**Bug Investigator concluído.** Security Tester: concluído (ver `14-fase-7b.md`).

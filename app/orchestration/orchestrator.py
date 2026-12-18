@@ -29,7 +29,8 @@ from app.execution.policy import CommandNotAllowedError, ToolUnavailableError
 from app.orchestration.planner import VerificationPlanner
 from app.orchestration.quality_gate import GateInput, QualityGateEvaluator
 from app.repositories.inspector import RepositoryAccessError, RepositoryInspector
-from app.storage.audit_store import QARunStore
+from app.security.service import gate_summary
+from app.storage.audit_store import QARunStore, SecurityScanStore
 
 TERMINAL_STATES = {"completed", "cancelled", "expired", "failed"}
 CONTEXT_ANALYSIS_MAX_TOKENS = 1200  # 600 truncava as seis seções (validação real)
@@ -43,6 +44,10 @@ class RunStateError(RuntimeError):
     """Outra requisição alterou a sessão ao mesmo tempo."""
 
 
+class SecurityScanLinkError(ValueError):
+    """A análise de segurança apontada não existe ou é de outro repositório."""
+
+
 class QAOrchestrator:
     AGENT = "qa-orchestrator"
 
@@ -54,7 +59,9 @@ class QAOrchestrator:
         planner: VerificationPlanner,
         gate: QualityGateEvaluator,
         audit: AuditLog,
+        security_scans: SecurityScanStore | None = None,
     ) -> None:
+        self.security_scans = security_scans
         self.store = store
         self.inspector = inspector
         self.approvals = approvals
@@ -76,6 +83,15 @@ class QAOrchestrator:
         request_id: str,
     ) -> dict[str, Any]:
         root = self.inspector.validate_path(repository_path)  # 403 antes de criar a sessão
+        scan_id = options.get("security_scan_id")
+        if scan_id:
+            scan = self.security_scans.get_scan(scan_id) if self.security_scans else None
+            if scan is None:
+                raise SecurityScanLinkError(f"Análise de segurança '{scan_id}' não encontrada.")
+            if scan["repository_path"] != str(root):
+                raise SecurityScanLinkError(
+                    f"A análise {scan_id} é de outro repositório ({scan['repository_path']})."
+                )
         run = self.store.create_run(
             repository_path=str(root),
             project_name=project_name,
@@ -265,7 +281,7 @@ class QAOrchestrator:
             self._transition(run, "evaluating_gate", request_id, {"statuses": statuses})
             return True
         to_state = "expired" if any(s == "expired" for s in statuses.values()) else "cancelled"
-        gate = self.gate.evaluate(self._gate_inputs(run)).as_dict()
+        gate = self.gate.evaluate(self._gate_inputs(run), self._security_input(run)).as_dict()
         self._transition(run, to_state, request_id, {"statuses": statuses}, quality_gate=gate)
         return True
 
@@ -293,7 +309,7 @@ class QAOrchestrator:
 
     async def _step_evaluating_gate(self, run: dict[str, Any], request_id: str) -> bool:
         evidence_ids = self._collect_evidence_ids(run)
-        gate = self.gate.evaluate(self._gate_inputs(run)).as_dict()
+        gate = self.gate.evaluate(self._gate_inputs(run), self._security_input(run)).as_dict()
         final_analysis = None
         evidences = [e for eid in evidence_ids if (e := self.approvals.store.get_evidence(eid))]
         if evidences and run["options"].get("include_final_analysis", True):
@@ -342,6 +358,14 @@ class QAOrchestrator:
             if request and request["evidence_id"]:
                 ids.append(request["evidence_id"])
         return ids
+
+    def _security_input(self, run: dict[str, Any]) -> dict[str, Any] | None:
+        """Lida na hora do gate: descartes feitos depois da criação da sessão contam."""
+        scan_id = run["options"].get("security_scan_id")
+        if not scan_id:
+            return None
+        scan = self.security_scans.get_scan(scan_id) if self.security_scans else None
+        return gate_summary(scan) if scan else {"scan_id": scan_id, "missing": True}
 
     def _gate_inputs(self, run: dict[str, Any]) -> list[GateInput]:
         items = []

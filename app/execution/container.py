@@ -11,7 +11,14 @@ from app.orchestration.planner import VerificationPlanner
 from app.orchestration.quality_gate import QualityGateEvaluator
 from app.automation.service import AutomationService
 from app.investigation.service import BugInvestigationService
-from app.storage.audit_store import AutomationProposalStore, BugInvestigationStore, QARunStore, TestDesignStore
+from app.security.service import SecurityScanService
+from app.storage.audit_store import (
+    AutomationProposalStore,
+    BugInvestigationStore,
+    QARunStore,
+    SecurityScanStore,
+    TestDesignStore,
+)
 from app.test_design.service import TestDesignService
 
 
@@ -47,6 +54,7 @@ def build_orchestrator(approvals: ApprovalService) -> QAOrchestrator:
         planner=VerificationPlanner(approvals.policy),
         gate=QualityGateEvaluator(),
         audit=audit_log,
+        security_scans=SecurityScanStore(approvals.store.db_path),
     )
 
 
@@ -69,6 +77,14 @@ def build_automation_service(approvals: ApprovalService) -> AutomationService:
 def build_bug_investigation_service(approvals: ApprovalService) -> BugInvestigationService:
     return BugInvestigationService(
         store=BugInvestigationStore(approvals.store.db_path),
+        inspector=approvals.inspector,
+        audit=audit_log,
+    )
+
+
+def build_security_scan_service(approvals: ApprovalService) -> SecurityScanService:
+    return SecurityScanService(
+        store=SecurityScanStore(approvals.store.db_path),
         inspector=approvals.inspector,
         audit=audit_log,
     )

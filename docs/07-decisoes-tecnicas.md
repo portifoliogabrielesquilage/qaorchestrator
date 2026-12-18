@@ -14,7 +14,7 @@
 | Persistência inicial | SQLite (`sqlite3` da biblioteca padrão), desde a Fase 3 |
 | Aprovação humana | Token (`APPROVAL_TOKEN`) no header `X-Approval-Token`; desabilitada sem token |
 | Execução de comandos | Allowlist com `python -m <ferramenta>`, sem shell, ambiente mínimo e `setrlimit` |
-| Quality Gate | Regras determinísticas (`qg-1`); o modelo só explica o veredito |
+| Quality Gate | Regras determinísticas (`qg-2`, com segurança desde a Fase 7b); o modelo só explica o veredito |
 | Orquestração | Máquina de estados própria em SQLite; LangGraph continua adiado |
 | Planejamento de verificações | Determinístico a partir do inventário; o modelo não propõe comandos |
 | Test Designer | Unidades extraídas por AST; modelo responde em JSON Schema (`format` do Ollama); IDs, validação e lacunas são determinísticos |

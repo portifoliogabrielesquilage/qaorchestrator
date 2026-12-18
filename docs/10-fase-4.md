@@ -80,6 +80,9 @@ validade e revalidação do comando antes de executar.
 
 Precedência: **FAIL > INCONCLUSIVE > PASS**.
 
+> Desde a Fase 7b as regras estão em `qg-2`: a sessão pode apontar uma análise
+> de segurança (`security_scan_id`). Ver [Fase 7b](./14-fase-7b.md#quality-gate-qg-2).
+
 | Veredito | Condição |
 |---|---|
 | `FAIL` | Qualquer evidência da sessão com `exit_code != 0`, `timed_out` ou `repository_modified`, **inclusive de verificações opcionais**; ou violação crítica de política (execução recusada na revalidação ou com comando divergente do aprovado). |

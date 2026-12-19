@@ -5,6 +5,7 @@ from pydantic import BaseModel, Field
 
 from app.core import redaction
 from app.core.config import settings
+from app.repositories.git_files import git_project_files
 
 
 class RepositoryAccessError(ValueError):
@@ -28,6 +29,10 @@ class RepositoryInventory(BaseModel):
     # Quantidade de arquivos ignorados por motivo, ex.: {"diretório ignorado: .venv": 3301}.
     skipped_breakdown: dict[str, int] = Field(default_factory=dict)
     truncated: bool = False
+    # "git": lista do próprio Git (respeita .gitignore; pastas ignoradas nem são
+    # percorridas e não entram em skipped_breakdown). "filesystem": varredura
+    # das pastas, quando não é um repositório Git ou o git falhou.
+    file_listing: str = "filesystem"
 
 
 class RepositoryContentItem(BaseModel):
@@ -124,11 +129,15 @@ class RepositoryInspector:
         skipped_files = 0
         skipped_breakdown: dict[str, int] = {}
         truncated = False
+        nested_cache: dict[Path, bool] = {}
+        candidates, file_listing = self._candidate_paths(root)
 
-        for path in sorted(root.rglob("*")):
+        for path in candidates:
             if path.is_symlink() or not path.is_file():
                 continue
             reason = self._skip_reason(path, root)
+            if reason is None and (nested := self._nested_repository(path, root, nested_cache)):
+                reason = f"repositório Git aninhado: {nested}"
             if reason:
                 skipped_files += 1
                 skipped_breakdown[reason] = skipped_breakdown.get(reason, 0) + 1
@@ -163,6 +172,7 @@ class RepositoryInspector:
             skipped_files=skipped_files,
             skipped_breakdown=dict(sorted(skipped_breakdown.items(), key=lambda item: -item[1])),
             truncated=truncated,
+            file_listing=file_listing,
         )
 
     def read_controlled_content(
@@ -174,13 +184,16 @@ class RepositoryInspector:
         root = self._validate_path(repository_path)
         content_items: list[RepositoryContentItem] = []
         total_bytes = 0
+        nested_cache: dict[Path, bool] = {}
+        candidates, _ = self._candidate_paths(root)
 
-        for path in sorted(root.rglob("*")):
+        for path in candidates:
             if (
                 path.is_symlink()
                 or not path.is_file()
                 or self._is_sensitive(path)
                 or self._is_ignored_directory(path, root)
+                or self._nested_repository(path, root, nested_cache)
                 or not self._is_controlled_content_candidate(path, root)
             ):
                 continue
@@ -340,6 +353,31 @@ class RepositoryInspector:
     @classmethod
     def _is_ignored_directory(cls, path: Path, root: Path) -> bool:
         return any(part in cls.IGNORED_DIRECTORIES for part in path.relative_to(root).parts)
+
+    @staticmethod
+    def _candidate_paths(root: Path) -> tuple[list[Path], str]:
+        """Arquivos a considerar: a lista do Git quando houver, senão a varredura das pastas."""
+        tracked = git_project_files(root)
+        if tracked is not None:
+            return [root / relative for relative in tracked], "git"
+        return sorted(root.rglob("*")), "filesystem"
+
+    @staticmethod
+    def _nested_repository(path: Path, root: Path, cache: dict[Path, bool]) -> str | None:
+        """Subpasta com o próprio ``.git`` (outro projeto dentro deste), ou None.
+
+        Ex.: uma cópia de outro repositório largada dentro do projeto. Não faz
+        parte dele e só polui inventário, análise, varredura e desenho de testes.
+        ``.git`` como arquivo (submódulo, worktree) também conta.
+        """
+        current = root
+        for part in path.relative_to(root).parts[:-1]:
+            current = current / part
+            if current not in cache:
+                cache[current] = (current / ".git").exists()
+            if cache[current]:
+                return current.relative_to(root).as_posix()
+        return None
 
     @classmethod
     def _skip_reason(cls, path: Path, root: Path) -> str | None:

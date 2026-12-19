@@ -3,7 +3,7 @@
 **Versão do aplicativo:** `0.1.0`  
 **Data de consolidação:** 19/12/2026  
 **Commit de referência:** `2c36173` (`2026-12-18 22:55:00 -0300`)  
-**Status geral:** Fases 1 a 8 concluídas · **244 testes automatizados coletados** (`pytest --collect-only -q`)
+**Status geral:** Fases 1 a 8 concluídas · **247 testes automatizados coletados** (`pytest --collect-only -q`)
 
 > **Sobre este documento**  
 > Este arquivo compila e reconcilia todos os 16 documentos Markdown de `docs/` (`README.md` e `01` a `15`) com o histórico completo de commits do repositório Git (`0de90e4` → `2c36173`) e com o estado verificável do código (`app/core/config.py`, `app/storage/audit_store.py`, rotas FastAPI e suíte de testes).  
@@ -62,7 +62,7 @@ Construir um ecossistema local de agentes especializados em **Quality Assurance 
 | `SecurityTester` (regras AST, triagem, casos fixos, `qg-2`) | `SS-…`, `SF-…` | Implementado e validado |
 | `QAReviewer` (revisão de `AP-`, `TD-`, `BI-`, `SS-`, provas) | `RV-…` | Implementado e validado |
 | Persistência SQLite (`data/qa_orchestrator.db`) | 10 tabelas | Implementado |
-| Suíte automatizada (independente do Ollama) | **244 testes** (`testpaths = tests`) | Coletada e validada nas fases |
+| Suíte automatizada (independente do Ollama) | **247 testes** (`testpaths = tests`) | Coletada e validada nas fases |
 
 ### 1.4 Pendências e limitações conhecidas
 
@@ -71,7 +71,7 @@ Construir um ecossistema local de agentes especializados em **Quality Assurance 
 - **Autenticação de usuários:** `requested_by` e `decided_by` são texto livre; ações sensíveis (aprovação de execução e descarte de achado de segurança) são protegidas apenas por `APPROVAL_TOKEN`.
 - **Isolamento por container ou namespace:** execuções da Fase 3 rodam sem container/namespace; testes podem acessar rede e sistema de arquivos (alterações no repositório são detectadas, não impedidas).
 - **Ferramentas opcionais:** `ruff` e `mypy` constam na política da Fase 3, mas não estavam instalados no ambiente validado.
-- **Inspeção e Git:** detecção de frameworks baseada apenas em nomes de arquivos; leitor de metadados Git da Fase 2 não lê `packed-refs`.
+- **Inspeção e Git:** detecção de frameworks baseada apenas em nomes de arquivos (ex.: FastAPI não é detectado no `collector-core-primary`, só Pytest); leitor de metadados Git da Fase 2 não lê `packed-refs`. Desde 19/12/2026 a lista de arquivos vem do próprio Git quando o projeto é um repositório (ver Seção 5.2).
 - **Redação de segredos:** baseada em padrões; formatos não previstos podem passar (mitigado por correções contínuas, ver Seção 3.2).
 - **Linguagens suportadas:** extração AST de unidades (Fase 5), regras de segurança (Fase 7b) e extração de funções (Fase 7/8) cobrem apenas código Python.
 - **Playwright:** cobre apenas endpoints (API de requisições síncrona), não interface com navegador.
@@ -328,7 +328,8 @@ A execução controlada (Fase 3) e o orquestrador com Quality Gate (Fase 4) fora
   - Conteúdo > ~6.000 bytes é dividido em lotes (análise intermediária até 300 tokens); apenas os resultados intermediários vão para a consolidação final.
   - Consolidação padrão usa uma chamada de até **1.200 tokens**; `max_consolidation_blocks` (1–3) habilita blocos fixos de 800 tokens (resumo/problemas; riscos/cenários; recomendações/investigações).
 - **Validação realizada:** inventário real de `/home/esquilage/qa_orchestrator` (identificou Python e Pytest sem alterar arquivos) e análise real consolidada com `structured_analysis` completo.
-- **Limites conhecidos:** detecção de frameworks por nomes simples de arquivo; redação por padrões; leitor Git não lê `packed-refs`.
+- **Lista de arquivos (19/12/2026):** em repositórios Git, o inventário usa `git ls-files --cached --others --exclude-standard` (sem shell, com timeout, sem configuração global e com `core.fsmonitor` desligado; `app/repositories/git_files.py`). Assim respeita o `.gitignore` do projeto e deixa de fora outros repositórios Git aninhados. Fora do Git, ou se o git falhar, volta a varrer as pastas, também ignorando subpastas com `.git` próprio. O campo `file_listing` do inventário informa `git` ou `filesystem`. Motivo: no `collector-core-primary`, a varredura enchia o limite de 1.000 arquivos com `app/data/` (dados ignorados pelo projeto, ~29 mil arquivos) e com um repositório aninhado (`umu-launcher`), e chegava a 0 testes; com o Git, são 132 arquivos e 26 testes.
+- **Limites conhecidos:** detecção de frameworks por nomes simples de arquivo; redação por padrões; leitor Git não lê `packed-refs`; a amostra de `/repositories/analyze` é escolhida em ordem alfabética (documentação, configuração e testes até 18 KB, pulando arquivos acima de 4 KB) e nunca inclui o código da aplicação.
 
 ---
 
@@ -554,7 +555,7 @@ ollama pull qwen3:4b-instruct
 python -m app.main                  # usa API_HOST e API_PORT do .env (padrão 127.0.0.1:8000)
 # ou em desenvolvimento:
 uvicorn app.main:app --host 127.0.0.1 --port 8002 --reload
-pytest -q                           # suíte offline (244 testes)
+pytest -q                           # suíte offline (247 testes)
 ```
 
 > **Observação sobre portas:** a porta `8000` estava ocupada por outra aplicação durante validações locais; por isso os exemplos operacionais usam `8002` (padrão de `API_PORT` continua `8000`).

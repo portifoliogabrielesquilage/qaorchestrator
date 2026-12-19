@@ -119,3 +119,71 @@ def test_inspector_explains_skipped_files(tmp_path: Path) -> None:
     }
     assert sum(inventory.skipped_breakdown.values()) == inventory.skipped_files
     assert ".env" not in str(inventory.skipped_breakdown)
+
+
+def test_nested_git_repositories_are_not_part_of_the_project(tmp_path: Path) -> None:
+    (tmp_path / ".git").mkdir()
+    (tmp_path / "app.py").write_text("print('projeto')", encoding="utf-8")
+    (tmp_path / "README.md").write_text("# Projeto", encoding="utf-8")
+    vendored = tmp_path / "vendor" / "outro-projeto"
+    (vendored / ".git").mkdir(parents=True)
+    (vendored / "lib.py").write_text("print('outro')", encoding="utf-8")
+    (vendored / "requirements.txt").write_text("requests", encoding="utf-8")
+    (vendored / "tests").mkdir()
+    (vendored / "tests" / "test_lib.py").write_text("def test_x(): pass", encoding="utf-8")
+    submodule = tmp_path / "sub"
+    submodule.mkdir()
+    (submodule / ".git").write_text("gitdir: ../.git/modules/sub", encoding="utf-8")
+    (submodule / "mod.py").write_text("x = 1", encoding="utf-8")
+
+    inspector = RepositoryInspector([tmp_path])
+    inventory = inspector.inspect(str(tmp_path))
+    content = inspector.read_controlled_content(str(tmp_path))
+
+    assert [f.path for f in inventory.files] == ["README.md", "app.py"]
+    assert inventory.test_files == []
+    assert inventory.skipped_breakdown["repositório Git aninhado: vendor/outro-projeto"] == 3
+    assert inventory.skipped_breakdown["repositório Git aninhado: sub"] == 1
+    assert [item.path for item in content] == ["README.md"]
+
+
+def test_git_repository_listing_respects_gitignore(tmp_path: Path) -> None:
+    import shutil
+    import subprocess
+
+    from app.repositories.git_files import safe_git_env
+
+    if shutil.which("git") is None:
+        pytest.skip("git não instalado")
+
+    def git(*args: str) -> None:
+        subprocess.run(["git", *args], cwd=tmp_path, env=safe_git_env(), check=True, capture_output=True)
+
+    git("init", "-q")
+    (tmp_path / ".gitignore").write_text("app/data/\n*.log\n", encoding="utf-8")
+    (tmp_path / "app" / "data").mkdir(parents=True)
+    (tmp_path / "app" / "main.py").write_text("print('ok')", encoding="utf-8")
+    (tmp_path / "app" / "data" / "dump.csv").write_text("1,2", encoding="utf-8")
+    (tmp_path / "erro.log").write_text("falha", encoding="utf-8")
+    (tmp_path / "tests").mkdir()
+    (tmp_path / "tests" / "test_main.py").write_text("def test_ok(): pass", encoding="utf-8")
+    (tmp_path / "outro").mkdir()
+    (tmp_path / "outro" / ".git").mkdir()
+    (tmp_path / "outro" / "lib.py").write_text("x = 1", encoding="utf-8")
+    git("add", "app/main.py", ".gitignore")  # rastreados; tests/ fica como novo, não ignorado
+
+    inspector = RepositoryInspector([tmp_path])
+    inventory = inspector.inspect(str(tmp_path))
+    content = inspector.read_controlled_content(str(tmp_path))
+
+    assert inventory.file_listing == "git"
+    assert [f.path for f in inventory.files] == [".gitignore", "app/main.py", "tests/test_main.py"]
+    assert inventory.test_files == ["tests/test_main.py"]
+    assert "tests/test_main.py" in [item.path for item in content]
+
+
+def test_folder_outside_git_falls_back_to_filesystem_listing(tmp_path: Path) -> None:
+    (tmp_path / "app.py").write_text("print('ok')", encoding="utf-8")
+    inventory = RepositoryInspector([tmp_path]).inspect(str(tmp_path))
+    assert inventory.file_listing == "filesystem"
+    assert [f.path for f in inventory.files] == ["app.py"]

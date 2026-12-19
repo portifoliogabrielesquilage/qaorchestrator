@@ -7,7 +7,6 @@ executa código do repositório.
 """
 
 import ast
-import os
 import re
 import shutil
 import subprocess
@@ -15,6 +14,7 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
 
+from app.repositories.git_files import safe_git_env
 from app.repositories.inspector import RepositoryInspector
 from app.test_design.units import extract_units
 
@@ -270,14 +270,7 @@ def git_history(root: Path, files: list[str]) -> tuple[list[dict[str, str]], boo
     git = shutil.which("git")
     if git is None or not (root / ".git").exists() or not files:
         return [], False
-    env = {
-        "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
-        "GIT_CONFIG_NOSYSTEM": "1",
-        "GIT_CONFIG_GLOBAL": os.devnull,
-        "GIT_TERMINAL_PROMPT": "0",
-        "GIT_PAGER": "cat",
-        "LC_ALL": "C.UTF-8",
-    }
+    env = safe_git_env()
     commits: dict[str, dict[str, Any]] = {}
     for file in files:
         command = [

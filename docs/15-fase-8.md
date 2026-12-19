@@ -16,7 +16,7 @@ saem como sugestão.
 | Saída | Veredito por item (aprovado / ajustar / rejeitar) + correção sugerida |
 | Disparo | Sob demanda (`POST /reviews`); encadeamento automático fica para a Fase 9 |
 
-Entrega em etapas: **1. testes gerados (concluída)** · **2. casos (concluída)** · 3. relatórios.
+Entrega em etapas: **1. testes gerados (concluída)** · **2. casos (concluída)** · **3. relatórios (concluída)**.
 
 ## Etapa 1 — Revisão de testes gerados (`AP-…`)
 
@@ -79,11 +79,50 @@ Status citados no texto: só 200–599 e nunca números de id (`id 123`, `#404`)
 Integração: `POST /automation-proposals` devolve `review_warnings` quando um
 caso escolhido foi rejeitado na revisão mais recente do desenho.
 
+## Etapa 3 — Revisão de relatórios (`BI-…` e `SS-…`)
+
+Escopo alinhado em 19/12/2026: nas investigações, citação que confere com o
+código, fato sem evidência, contradição e correção inventada; nas análises de
+segurança, segunda opinião sobre a triagem, correção inventada e segredo
+vazado; correção como **nova versão** do relatório (original intacto).
+
+### Investigações (por linha de Fatos, Hipóteses e Caso de regressão)
+
+| Regra | Severidade | O que pega |
+|---|---|---|
+| `citation-invalid` | rejeitar | `[código: arquivo:linha]` que não existe no repositório |
+| `citation-out-of-context` | rejeitar | citação fora dos trechos que o investigador leu |
+| `citation-mismatch` | ajustar | nomes da frase existem no arquivo, mas não nas linhas citadas (±2) |
+| `fact-without-evidence` | ajustar / rejeitar | fato sobre o código sem citação; rejeitar se os nomes nem aparecem nos trechos lidos |
+| `hypothesis-without-evidence` | ajustar | hipótese sem citação sobre nomes ausentes dos trechos lidos (inclui exceções nativas) |
+| `invented-name` | ajustar | nome entre crases que não existe no projeto |
+
+O modelo recebe o relatório e os trechos numerados e aponta `contradicao`,
+`correcao_inventada` ou `sem_base` com um trecho exato da frase, mapeado
+para a linha. Reescrita (ou remoção) só para linhas apontadas pelas regras;
+linhas rejeitadas sem conserto saem da nova versão, que recebe
+`citation_check` recalculado.
+
+### Análises de segurança (por achado)
+
+| Regra | Severidade | O que pega |
+|---|---|---|
+| `secret-leak` | rejeitar | valor de segredo em evidência, descrição ou triagem; corrigido por redação automática, sem modelo |
+| `invented-fix` | ajustar | correção com função/parâmetro que não existe no projeto, nas bibliotecas importadas (virtualenv do projeto) nem na biblioteca padrão (lista segura de módulos), ou versão diferente da fixada |
+
+Segunda opinião do modelo nos achados triados (`assessment` e `fix_valid`):
+só eleva o veredito quando um achado posto em dúvida (falso positivo,
+incerto ou descartado) parece real; o resto fica como anotação. Achados
+nunca saem da nova versão: só o texto é corrigido.
+
+**Segredos:** o código enviado ao modelo é redigido e as respostas passam por
+uma segunda limpeza com os literais conhecidos (ver validação).
+
 ## Endpoints
 
 | Método | Caminho | Descrição |
 |---|---|---|
-| POST | `/reviews` | `target_id` (AP-… ou TD-…), `use_model` (padrão true), `suggest_fixes` (padrão true). 201; 404 alvo; 403 allowlist; 400 tipo não suportado; 503 Ollama |
+| POST | `/reviews` | `target_id` (AP-, TD-, BI- ou SS-), `use_model` (padrão true), `suggest_fixes` (padrão true). 201; 404 alvo; 403 allowlist; 400 tipo não suportado; 503 Ollama |
 | GET | `/reviews` | Lista com contagem por veredito |
 | GET | `/reviews/{id}` | Revisão completa |
 | GET | `/reviews/{id}/report` | Relatório Markdown |
@@ -138,13 +177,39 @@ Desenho `TD-9813e8bef1c7` (19 casos), 14,1 min, sem erros.
 
 Suíte: 205 testes.
 
+### Etapa 3 (19/12/2026)
+
+Investigações `BI-1cd3606b1641`, `BI-2d6cdb78fdb3` e análises
+`SS-116e8cc53ff1`, `SS-246aea280d62` do `eclipsee_backend`.
+
+**Rodada 1 — vazamento:** o código ia ao modelo sem redação e ele repetiu
+a senha do Postgres e a chave da Evolution API nas explicações (só na cópia
+do banco; registros apagados). Corrigido com redação na entrada e limpeza na
+saída; a rodada 2 não teve nenhum segredo.
+
+| | Rodada 1 | Rodada 2 |
+|---|---|---|
+| `BI-1cd…` | 1 reescrita boa + 3 falsos alarmes do modelo | 1 reescrita boa (citação 188-189), modelo "coerente" |
+| `BI-2d6c…` | modelo aponta "sem base", nenhuma regra | regra nova pega a hipótese sobre `UnicodeDecodeError` (o investigador nunca leu as linhas 184-189); linha removida; modelo aponta mais 3 "sem base", corretos |
+| `SS-246…` | 4 de 5 "ajustar", maioria por erro do modelo | 1 "ajustar": SF-004 (descartado) que a segunda opinião considera real |
+
+A segunda opinião do 4B é fraca: chamou segredos reais de "exemplo",
+considerou falso positivo o upload sem limite (provado real na demo) e
+rejeitou correções com raciocínio errado. Por isso ela só conta na direção
+perigosa. A correção inválida `CREATE DATABASE %s` não é pega de forma
+confiável.
+
+Suíte: 219 testes.
+
 ## Limites conhecidos
 
-- O modelo de 4B ainda dá falso alarme ocasional (TC-006), sem gerar correção.
+- O modelo de 4B ainda dá falso alarme ocasional (TC-006), sem gerar correção; a segunda opinião de
+  segurança é só anotação, salvo na direção perigosa.
+- Com o código redigido, o modelo às vezes trata `<REDACTED_SECRET>` como "não é segredo real".
 - `declared-status-mismatch` só conhece rotas FastAPI com caminho literal.
 - Cada teste custa uma chamada (revisão) e, se houver problema de regra, outra
   (correção): ~1 min por teste em CPU.
 
 ## Status
 
-Etapas 1 e 2 concluídas. Etapa 3 (relatórios): a seguir.
+Fase 8 concluída (etapas 1, 2 e 3). Próximo: auditoria da suíte de testes existente.

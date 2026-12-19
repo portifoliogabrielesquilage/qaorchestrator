@@ -99,4 +99,6 @@ def build_review_service(approvals: ApprovalService) -> ReviewService:
         artifacts=AutomationProposalStore(approvals.store.db_path),
         inspector=approvals.inspector,
         audit=audit_log,
+        investigations=BugInvestigationStore(approvals.store.db_path),
+        scans=SecurityScanStore(approvals.store.db_path),
     )

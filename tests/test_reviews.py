@@ -446,3 +446,180 @@ def test_status_reading_ignores_ids_and_update_conflict_needs_two_records(repo: 
     two = {**one, "preconditions": ["Criar item 'a' e outro item 'b'"]}
     assert ("missing-precondition", "ajustar") in case_rules(repo, one, unit_put)
     assert ("missing-precondition", "ajustar") not in case_rules(repo, two, unit_put)
+
+
+# Etapa 3: relatórios -------------------------------------------------------------------
+
+from app.review.reports import FileCache, pinned_versions, project_names, redact_finding, review_bi_line, review_finding  # noqa: E402
+
+EXCERPTS = [{"id": "C1", "file": "pkg/items.py", "start": 7, "end": 12, "reason": "símbolo citado"}]
+
+
+def bi_rules(repo: Path, section: str, text: str) -> list[tuple[str, str]]:
+    known = project_names(repo, ["main.py", "pkg/items.py"])
+    return [(i["rule"], i["severity"]) for i in review_bi_line(section, text, EXCERPTS, FileCache(repo), known)]
+
+
+@pytest.mark.parametrize(("section", "text", "expected"), [
+    ("Hipóteses de causa raiz", "- O duplicado gera 409 [código: pkg/items.py:10]", []),
+    ("Hipóteses de causa raiz", "- Falha na linha [código: pkg/items.py:99]", [("citation-invalid", "rejeitar")]),
+    ("Hipóteses de causa raiz", "- O 404 vem daqui [código: pkg/items.py:18]", [("citation-out-of-context", "rejeitar")]),
+    ("Hipóteses de causa raiz", "- `get_item` não valida [código: pkg/items.py:10]", [("citation-mismatch", "ajustar")]),
+    ("Hipóteses de causa raiz", "- Falta `validate_payload()` [código: pkg/items.py:9]", [("invented-name", "ajustar")]),
+    ("Fatos observados", "- O código verifica `ITEMS` antes de salvar", [("fact-without-evidence", "ajustar")]),
+    ("Fatos observados", "- A função `save_to_db` grava o item",
+     [("invented-name", "ajustar"), ("fact-without-evidence", "rejeitar")]),
+    ("Fatos observados", "- O código de resposta foi 500 em `/api/items`", []),
+    ("Passos para reproduzir", "1. Chamar `save_to_db` [código: pkg/items.py:99]", []),
+])
+def test_investigation_line_rules(repo: Path, section: str, text: str, expected: list) -> None:
+    assert bi_rules(repo, section, text) == expected
+
+
+def test_finding_rules_leak_invented_fix_and_versions(repo: Path) -> None:
+    (repo / "config.py").write_text('API_KEY = "abc123segredo"\n', encoding="utf-8")
+    site = repo / ".venv" / "lib" / "python3.12" / "site-packages" / "fastapi"
+    site.mkdir(parents=True)
+    (site / "__init__.py").write_text("def File(default=None, max_length=None):\n    pass\n", encoding="utf-8")
+    (repo / "requirements.txt").write_text("fastapi==0.110.0\n", encoding="utf-8")
+    files, pins = FileCache(repo), pinned_versions(repo)
+    known = project_names(repo, ["main.py", "pkg/items.py", "config.py"])
+
+    secret = {"id": "SF-001", "rule": "hardcoded-secret", "file": "config.py", "line": 1,
+              "evidence": "API_KEY = <REDACTED_SECRET>",
+              "triage": {"assessment": "provavel", "explanation": "o valor abc123segredo está no código", "fix": "Use os.getenv('API_KEY')."}}
+    assert [i["rule"] for i in review_finding(secret, files, known, pins)] == ["secret-leak"]
+    clean = redact_finding(secret, files)
+    assert "abc123segredo" not in json.dumps(clean) and review_finding(clean, files, known, pins) == []
+
+    def fix(text: str) -> list[str]:
+        finding = {"id": "SF-002", "rule": "upload-without-size-limit", "file": "pkg/items.py", "line": 8,
+                   "triage": {"assessment": "provavel", "fix": text}}
+        return [i["message"] for i in review_finding(finding, files, known, pins)]
+
+    assert fix("Use `File(max_length=1024)`.") == []
+    assert "max_upload" in fix("Use `File(max_upload=1024)`.")[0]
+    assert "projeto fixa 0.110.0" in fix("Atualize para fastapi==0.99.1.")[0]
+
+
+def bi_report() -> str:
+    return "\n".join([
+        "## Resumo da falha", "Duplicado devolve 409.", "",
+        "## Fatos observados",
+        "- O código verifica `ITEMS` antes de salvar",
+        "- A função `save_to_db` grava o item", "",
+        "## Hipóteses de causa raiz",
+        "- O 409 vem do nome repetido [código: pkg/items.py:10]",
+        "- Não há tratamento de nomes duplicados.",
+    ])
+
+
+def report_model(*, system_prompt: str, user_prompt: str, max_output_tokens: int, response_schema: dict) -> str:
+    payload = json.loads(user_prompt.split("\n", 2)[2])
+    if "relatório de investigação de bug" in system_prompt and "Corrige UMA linha" not in system_prompt:
+        assert "# pkg/items.py:7-12" in payload["codigo_lido_na_investigacao"]
+        return json.dumps({"assessment": "duvidoso", "explanation": "e", "problems": [
+            {"quote": "Não há tratamento de nomes duplicados", "kind": "contradicao", "explanation": "linha 9 trata"},
+        ]})
+    if "Corrige UMA linha" in system_prompt:
+        if "ITEMS" in payload["linha"]:
+            return json.dumps({"action": "reescrever",
+                               "text": "O código verifica `ITEMS` antes de salvar [código: pkg/items.py:9]"})
+        return json.dumps({"action": "reescrever", "text": "- A função `persist_item` grava"})
+    if "revisando a triagem" in system_prompt:
+        return json.dumps({"assessment": "provavel", "fix_valid": "sim", "issues": [], "explanation": "real"})
+    raise AssertionError(system_prompt[:40])
+
+
+@pytest.mark.asyncio
+async def test_review_investigation_creates_corrected_report(repo: Path) -> None:
+    store = reviews_api.service.investigations
+    store.save_investigation({
+        "id": "BI-a1a1a1a1a1a1", "repository_path": str(repo), "requested_by": "ana", "status": "completed",
+        "source_note": "Análise estática.", "report": bi_report(), "sections": {}, "excerpts": EXCERPTS,
+        "commits": [], "citation_check": {},
+    })
+    async with client() as c:
+        with (
+            patch("app.review.service.ollama_client.health_check", new_callable=AsyncMock) as check,
+            patch("app.agents.qa_reviewer.ollama_client.chat", new_callable=AsyncMock) as chat,
+        ):
+            check.return_value = True
+            chat.side_effect = report_model
+            created = await c.post("/reviews", json={"target_id": "BI-a1a1a1a1a1a1", "requested_by": "ana"})
+        review = created.json()
+        report = await c.get(f"/reviews/{review['id']}/report")
+
+    assert created.status_code == 201, created.text
+    by_line = {i.get("line"): (i["verdict"], i["suggestion"] and i["suggestion"]["status"]) for i in review["items"]}
+    assert by_line == {
+        5: ("ajustar", "aceita"),        # fato sem citação: reescrito com citação
+        6: ("rejeitar", "descartada"),   # nome inventado de novo: retirado
+        10: ("ajustar", "não gerada"),   # contradição apontada só pelo modelo
+        None: ("ajustar", None),         # visão geral (duvidoso)
+    }
+    corrected = store.get_investigation(review["summary"]["corrected_id"])
+    assert corrected["reviewed_from"] == "BI-a1a1a1a1a1a1" and corrected["source"] == "qa-reviewer"
+    assert "- O código verifica `ITEMS` antes de salvar [código: pkg/items.py:9]" in corrected["report"]
+    assert "save_to_db" not in corrected["report"]
+    assert corrected["citation_check"]["citations_valid"] is True
+    assert "save_to_db" in store.get_investigation("BI-a1a1a1a1a1a1")["report"]  # original intacto
+    assert "Nova linha:" in report.text and "versão corrigida: BI-" in report.text
+
+
+@pytest.mark.asyncio
+async def test_review_scan_redacts_leak_and_flags_dismissed_real_finding(repo: Path) -> None:
+    (repo / "config.py").write_text('API_KEY = "abc123segredo"\n', encoding="utf-8")
+    store = reviews_api.service.scans
+    store.save_scan({
+        "id": "SS-b2b2b2b2b2b2", "repository_path": str(repo), "requested_by": "ana", "status": "completed",
+        "source_note": "Estática.", "design_id": None,
+        "summary": {"findings": 2, "by_severity": {"critica": 0, "alta": 1, "media": 0, "baixa": 1}, "triaged": 1},
+        "findings": [
+            {"id": "SF-001", "rule": "hardcoded-secret", "file": "config.py", "line": 1, "status": "dismissed",
+             "evidence": "API_KEY = <REDACTED_SECRET>", "description": "d", "recommendation": "r",
+             "triage": {"assessment": "possivel_falso_positivo", "explanation": "o valor é abc123segredo, de teste",
+                        "impact": "i", "fix": "Use variável de ambiente."}},
+            {"id": "SF-002", "rule": "unpinned-dependency", "file": "requirements.txt", "line": 1,
+             "status": "open", "evidence": "fastapi", "description": "d", "recommendation": "r", "triage": None},
+        ],
+    })
+    async with client() as c:
+        with (
+            patch("app.review.service.ollama_client.health_check", new_callable=AsyncMock) as check,
+            patch("app.agents.qa_reviewer.ollama_client.chat", new_callable=AsyncMock) as chat,
+        ):
+            check.return_value = True
+            chat.side_effect = report_model
+            created = await c.post("/reviews", json={"target_id": "SS-b2b2b2b2b2b2", "requested_by": "ana"})
+    review = created.json()
+    assert created.status_code == 201, created.text
+    assert [i["finding_id"] for i in review["items"]] == ["SF-001"]  # sem triagem e sem problema: fora
+    item = review["items"][0]
+    assert item["verdict"] == "rejeitar" and item["model"]["second_opinion"] == "provavel"
+    assert review["summary"]["second_opinion_disagrees"] == ["SF-001"]
+    corrected = store.get_scan(review["summary"]["corrected_id"])
+    assert "abc123segredo" not in json.dumps(corrected)
+    assert [f["id"] for f in corrected["findings"]] == ["SF-001", "SF-002"]  # achados nunca saem
+    assert corrected["findings"][0]["review"]["second_opinion"] == "provavel"
+    assert corrected["findings"][0]["status"] == "dismissed"
+
+
+def test_stdlib_calls_are_checked_for_real() -> None:
+    from app.review.reports import stdlib_names
+
+    assert stdlib_names("os.getenv('X') os.environ.get('Y')") == {"os", "getenv", "environ", "get"}
+    assert stdlib_names("os.read_secret_safely()") == set()
+
+
+def test_hypothesis_about_unseen_code_and_code_sent_to_model_is_redacted(repo: Path) -> None:
+    from app.review.service import numbered_lines, scrub
+
+    assert bi_rules(repo, "Hipóteses de causa raiz", "- Falta tratar `UnicodeDecodeError` no upload") == [
+        ("hypothesis-without-evidence", "ajustar")]
+    assert bi_rules(repo, "Hipóteses de causa raiz", "- O dicionário `ITEMS` aceita duplicados") == []
+    (repo / "config.py").write_text('DB = "postgresql://u:abc123segredo@h/db"\nAPI_KEY = "abc123segredo"\n', encoding="utf-8")
+    code = numbered_lines(FileCache(repo), "config.py", 1)
+    assert "abc123segredo" not in code and "<REDACTED_SECRET>" in code
+    model = {"explanation": "a chave abc123segredo é de exemplo", "issues": ["abc123segredo"], "adherence": "x"}
+    assert "abc123segredo" not in json.dumps(scrub(model, ["abc123segredo"]))

@@ -8,7 +8,7 @@ sustentada por uma evidência rastreável.
 Feito com **FastAPI**, usando modelos locais via **Ollama**. Por padrão é o
 `qwen3:4b-instruct`, que roda em CPU. Nenhum código sai da sua máquina.
 
-> Status: **Fases 1 a 7 concluídas** (incluindo Bug Investigator e Security Tester), com 205 testes automatizados passando. Fase 8 (QA Reviewer) em andamento.
+> Status: **Fases 1 a 7 concluídas** (incluindo Bug Investigator e Security Tester), com 219 testes automatizados passando.
 > Projeto em desenvolvimento ativo.
 
 ---
@@ -44,7 +44,7 @@ princípio oposto:
 | **Test Designer** | Casos de teste estruturados (JSON Schema) a partir do código, com cobertura e lacunas; exporta JSON e Markdown |
 | **Automation Engineer** | Converte casos escolhidos por você em testes Pytest ou Playwright, com validação estática, entregues como diff |
 | **Bug Investigator** | A partir de uma falha relatada (descrição, saída de teste, log), localiza o código, consulta o Git e propõe hipóteses de causa raiz com citações verificadas |
-| **QA Reviewer** | Revisa testes gerados e casos de teste contra o código (regras + modelo), com veredito por item, testes corrigidos e desenho de casos corrigido |
+| **QA Reviewer** | Revisa testes gerados, casos, investigações e análises de segurança contra o código (regras + modelo), com veredito por item e versão corrigida |
 | **Security Tester** | Análise estática por regras (código, rotas/autenticação, dependências), triagem dos achados pelo modelo, casos de teste de segurança e integração com o Quality Gate |
 
 ## Fluxo
@@ -155,7 +155,7 @@ A suíte usa um modelo simulado e um banco temporário, então roda sem Ollama.
 - [x] **6**: Automation Engineer
 - [x] **7a**: Bug Investigator
 - [x] **7b**: Security Tester
-- [ ] **8**: QA Reviewer (testes gerados e casos concluídos; relatórios a seguir)
+- [x] **8**: QA Reviewer
 - [ ] **9**: orquestração multiagente (LangGraph) com interdependência entre agentes
 - [ ] **10**: memória e integrações
 - [ ] Suporte a outros provedores (Anthropic, OpenAI, Gemini) além do Ollama

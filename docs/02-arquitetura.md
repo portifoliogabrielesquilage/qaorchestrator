@@ -100,7 +100,7 @@ Quality Gate (`approved`, `rejected` ou `needs_review`, sempre com razões).
 | 5 | Test Designer: casos positivos/negativos/borda a partir do código, rastreabilidade unidade→caso | Concluída |
 | 6 | Automation Engineer: testes Pytest/Playwright a partir de casos escolhidos, entregues como diff | Concluída |
 | 7 | Bug Investigator e Security Tester | Concluída |
-| 8 | QA Reviewer: testes gerados e casos (concluídos), relatórios | Em andamento |
+| 8 | QA Reviewer: testes gerados, casos, investigações e análises de segurança | Concluída |
 | 9 | Orquestração multiagente com LangGraph | Planejada |
 | 10 | Memória semântica (ChromaDB) e integrações (GitHub, CI/CD) | Planejada |
 

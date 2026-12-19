@@ -8,20 +8,36 @@ texto) para o humano decidir.
 """
 
 import ast
+import difflib
 import json
+import re
 import uuid
+from types import SimpleNamespace
 from time import perf_counter
 from typing import Any
 
-from app.agents.qa_reviewer import ADHERENCE, CASE_ASSESSMENT, qa_reviewer
+from app.agents.qa_reviewer import ADHERENCE, CASE_ASSESSMENT, SS_ASSESSMENT, qa_reviewer
 from app.automation.codegen import GeneratedCodeError, assemble_file, new_file_diff
 from app.automation.service import TestGenerator
 from app.core.audit import AuditLog
 from app.core.ollama import OllamaError, ollama_client
+from app.investigation.service import CODE_CITATION, check_citations, split_sections
 from app.repositories.inspector import RepositoryInspector
 from app.review.cases import review_case, unit_source
 from app.review.generated_tests import VERDICTS, find_function, issue, project_routes, review_test, verdict_for
-from app.storage.audit_store import AutomationProposalStore, ReviewStore
+from app.review.reports import (
+    FileCache,
+    invented_in_fix,
+    leaked,
+    pinned_versions,
+    project_names,
+    redact_finding,
+    secret_literals,
+    report_lines,
+    review_bi_line,
+    review_finding,
+)
+from app.storage.audit_store import AutomationProposalStore, BugInvestigationStore, ReviewStore, SecurityScanStore
 
 MAX_TESTS = 10
 MAX_CASES = 20
@@ -81,9 +97,13 @@ class ReviewService:
         artifacts: AutomationProposalStore,
         inspector: RepositoryInspector,
         audit: AuditLog,
+        investigations: BugInvestigationStore | None = None,
+        scans: SecurityScanStore | None = None,
     ) -> None:
         self.store = store
         self.artifacts = artifacts
+        self.investigations = investigations
+        self.scans = scans
         self.inspector = inspector
         self.audit = audit
 
@@ -92,9 +112,12 @@ class ReviewService:
     ) -> dict[str, Any]:
         started = perf_counter()
         kind = target_id.split("-", 1)[0]
-        handlers = {"AP": self._review_proposal, "TD": self._review_design}
+        handlers = {
+            "AP": self._review_proposal, "TD": self._review_design,
+            "BI": self._review_investigation, "SS": self._review_scan,
+        }
         if kind not in handlers:
-            raise ValueError(f"Tipo de alvo não suportado: '{kind}'. Use AP- ou TD-.")
+            raise ValueError(f"Tipo de alvo não suportado: '{kind}'. Use AP-, TD-, BI- ou SS-.")
         if use_model and not await ollama_client.health_check():
             raise ReviewerUnavailableError("Ollama não está disponível.")
         review_id = f"RV-{uuid.uuid4().hex[:12]}"
@@ -405,6 +428,395 @@ class ReviewService:
         return corrected
 
 
+    # Investigações de bug -----------------------------------------------------------------
+
+    async def _review_investigation(
+        self, review_id: str, investigation_id: str, use_model: bool, suggest_fixes: bool
+    ) -> dict[str, Any]:
+        investigation = self.investigations.get_investigation(investigation_id) if self.investigations else None
+        if investigation is None:
+            raise ReviewTargetNotFoundError(f"Investigação '{investigation_id}' não encontrada.")
+        generator = TestGenerator(self.inspector, investigation["repository_path"])
+        files = FileCache(generator.root)
+        known = project_names(generator.root, generator.python_files + generator.test_files)
+        excerpts = investigation["excerpts"]
+        code = numbered_excerpts(files, excerpts)
+        lines = report_lines(investigation["report"])
+
+        flagged: dict[int, dict[str, Any]] = {}
+        for section, index, text in lines:
+            rule_issues = review_bi_line(section, text, excerpts, files, known)
+            if rule_issues:
+                flagged[index] = {"section": section, "text": text, "issues": rule_issues, "model": []}
+
+        errors: list[dict[str, Any]] = []
+        overall = None
+        if use_model:
+            try:
+                raw = await qa_reviewer.review_investigation(
+                    report=investigation["report"], code=code,
+                    rule_issues=[f"{v['text'].strip()[:80]}: {i['message']}" for v in flagged.values() for i in v["issues"]],
+                )
+                overall, problems = parse_investigation_review(raw)
+                unmapped = []
+                for problem in problems:
+                    index = match_line(problem["quote"], lines)
+                    if index is None:
+                        unmapped.append(problem["explanation"])
+                        continue
+                    section, _, text = next(line for line in lines if line[1] == index)
+                    flagged.setdefault(index, {"section": section, "text": text, "issues": [], "model": []})
+                    flagged[index]["model"].append(problem)
+                overall["issues"] = unmapped[:4]
+            except (OllamaError, ValueError) as error:
+                errors.append({"item": investigation_id, "stage": "revisão", "error": str(error)})
+
+        items: list[dict[str, Any]] = []
+        replacements: dict[int, str | None] = {}
+        for index in sorted(flagged):
+            entry = flagged[index]
+            model = None
+            if entry["model"]:
+                kinds = sorted({p["kind"] for p in entry["model"]})
+                model = {
+                    "adherence": "contradiz_codigo" if "contradicao" in kinds else "duvidoso",
+                    "issues": [p["explanation"] for p in entry["model"]][:4],
+                    "explanation": "Modelo: " + ", ".join(kinds).replace("_", " ") + ".",
+                }
+            verdict, source_of_verdict = combine_verdict(entry["issues"], model)
+            item = {
+                "title": f"{entry['section']} · linha {index + 1}", "line": index + 1,
+                "text": entry["text"].strip(), "verdict": verdict, "verdict_source": source_of_verdict,
+                "issues": entry["issues"], "model": model, "suggestion": None,
+            }
+            if suggest_fixes and entry["issues"]:
+                item["suggestion"] = await self._suggest_line_fix(
+                    entry, excerpts, files, known, code, errors, investigation_id
+                )
+                if item["suggestion"]["status"] == "aceita":
+                    replacements[index] = item["suggestion"]["text"]
+            elif suggest_fixes and verdict != "aprovado":
+                item["suggestion"] = {
+                    "status": "não gerada",
+                    "reason": "problema apontado só pelo modelo; sem regra para verificar uma reescrita",
+                    "text": None,
+                }
+            if verdict == "rejeitar" and index not in replacements:
+                replacements[index] = None  # sem conserto aceito: sai do relatório corrigido
+            items.append(item)
+        if overall is not None:
+            verdict, _ = combine_verdict([], overall)
+            items.append({
+                "title": "Relatório (visão geral)", "verdict": verdict, "verdict_source": "modelo",
+                "issues": [], "model": overall, "suggestion": None,
+            })
+
+        corrected_id = None
+        if replacements:
+            corrected = self._corrected_investigation(investigation, review_id, replacements)
+            self.investigations.save_investigation(corrected)
+            corrected_id = corrected["id"]
+        return {
+            "repository_path": str(generator.root),
+            "status": "partial" if errors else "completed",
+            "source_note": (
+                "Revisão estática e opinião do modelo; nada foi executado. A investigação original "
+                "não foi alterada: linhas corrigidas e retiradas estão numa nova investigação."
+            ),
+            "summary": {
+                "items": len(items),
+                "lines_flagged": len(flagged),
+                "suggestions_accepted": sum(1 for v in replacements.values() if v is not None),
+                "lines_removed": sum(1 for v in replacements.values() if v is None),
+                "suggestions_discarded": sum(
+                    1 for i in items if i["suggestion"] and i["suggestion"]["status"] == "descartada"
+                ),
+                "corrected_id": corrected_id,
+            },
+            "items": items, "errors": errors, "files": [], "diff": "",
+        }
+
+    async def _suggest_line_fix(
+        self, entry: dict[str, Any], excerpts: list[dict[str, Any]], files: FileCache, known: set[str],
+        code: str, errors: list[dict[str, Any]], item_id: str,
+    ) -> dict[str, Any]:
+        problems = [i["message"] for i in entry["issues"]] + [p["explanation"] for p in entry["model"]]
+        try:
+            data = _json(await qa_reviewer.rewrite_report_line(
+                line=entry["text"], section=entry["section"], code=code, problems=problems,
+            ))
+            if not isinstance(data, dict) or data.get("action") not in {"reescrever", "remover"}:
+                raise ValueError("resposta sem 'action' válida")
+        except (OllamaError, ValueError) as error:
+            errors.append({"item": item_id, "stage": "reescrita", "error": str(error)})
+            return {"status": "descartada", "reason": f"reescrita inválida: {error}", "text": None, "issues_after": []}
+        if data["action"] == "remover":
+            return {"status": "aceita", "reason": "linha sem base no código: removida", "text": None, "issues_after": []}
+        text = RepositoryInspector.redact_secrets(str(data.get("text", "")).strip())[:600]
+        if not text:
+            return {"status": "descartada", "reason": "reescrita vazia", "text": None, "issues_after": []}
+        marker = re.match(r"^\s*(-|\d+\.)\s+", entry["text"])
+        if marker and not re.match(r"^\s*(-|\d+\.)\s+", text):
+            text = f"{marker.group(0).strip()} {text}"
+        issues_after = review_bi_line(entry["section"], text, excerpts, files, known)
+        improved = verdict_for(issues_after) != "rejeitar" and len(issues_after) < len(entry["issues"])
+        return {
+            "status": "aceita" if improved else "descartada",
+            "reason": None if improved else "a reescrita não reduziu os problemas apontados pelas regras",
+            "text": text, "issues_after": issues_after,
+        }
+
+    @staticmethod
+    def _corrected_investigation(
+        investigation: dict[str, Any], review_id: str, replacements: dict[int, str | None]
+    ) -> dict[str, Any]:
+        lines = investigation["report"].splitlines()
+        new_lines = []
+        for index, line in enumerate(lines):
+            if index not in replacements:
+                new_lines.append(line)
+            elif replacements[index] is not None:
+                new_lines.append(replacements[index])
+        report = "\n".join(new_lines)
+        context = SimpleNamespace(
+            excerpts=[SimpleNamespace(**e) for e in investigation["excerpts"]],
+            commits=investigation.get("commits") or [],
+        )
+        corrected = {
+            **investigation,
+            "id": f"BI-{uuid.uuid4().hex[:12]}",
+            "source": "qa-reviewer",
+            "reviewed_from": investigation["id"],
+            "review_id": review_id,
+            "source_note": (
+                f"Investigação corrigida pela revisão {review_id} a partir de {investigation['id']}: "
+                "linhas reescritas pelo modelo e aceitas pelas regras; linhas rejeitadas sem conserto "
+                "foram retiradas. " + investigation.get("source_note", "")
+            ).strip(),
+            "report": report,
+            "sections": split_sections(report),
+            "citation_check": check_citations(report, context),
+        }
+        corrected.pop("created_at", None)
+        return corrected
+
+    # Análises de segurança ----------------------------------------------------------------
+
+    async def _review_scan(
+        self, review_id: str, scan_id: str, use_model: bool, suggest_fixes: bool
+    ) -> dict[str, Any]:
+        scan = self.scans.get_scan(scan_id) if self.scans else None
+        if scan is None:
+            raise ReviewTargetNotFoundError(f"Análise de segurança '{scan_id}' não encontrada.")
+        generator = TestGenerator(self.inspector, scan["repository_path"])
+        files = FileCache(generator.root)
+        known = project_names(generator.root, generator.python_files + generator.test_files)
+        pins = pinned_versions(generator.root)
+
+        items: list[dict[str, Any]] = []
+        errors: list[dict[str, Any]] = []
+        changed: dict[str, dict[str, Any]] = {}
+        for finding in scan["findings"]:
+            rule_issues = review_finding(finding, files, known, pins)
+            triage = finding.get("triage")
+            if not triage and not rule_issues:
+                continue
+            code = numbered_lines(files, finding.get("file") or "", finding.get("line") or 1)
+            model = None
+            if use_model and triage:
+                try:
+                    model = scrub(parse_finding_review(await qa_reviewer.review_finding(
+                        finding=finding, code=code, rule_issues=[i["message"] for i in rule_issues],
+                    ), finding), secret_literals(finding, files))
+                except (OllamaError, ValueError) as error:
+                    errors.append({"item": finding["id"], "stage": "revisão", "error": str(error)})
+            verdict, source_of_verdict = combine_verdict(rule_issues, model)
+            item = {
+                "title": f"{finding['id']} · {finding['rule']}", "finding_id": finding["id"],
+                "verdict": verdict, "verdict_source": source_of_verdict,
+                "issues": rule_issues, "model": model, "suggestion": None,
+            }
+            new = finding
+            if any(i["rule"] == "secret-leak" for i in rule_issues):
+                new = redact_finding(new, files)  # determinístico: não depende do modelo
+            if suggest_fixes and any(i["rule"] == "invented-fix" for i in rule_issues):
+                new, item["suggestion"] = await self._suggest_scan_fix(new, code, files, known, pins, rule_issues, errors)
+            elif new is not finding:
+                item["suggestion"] = {"status": "aceita", "reason": "segredo redigido automaticamente", "fix": None}
+            elif suggest_fixes and verdict != "aprovado":
+                item["suggestion"] = {
+                    "status": "não gerada",
+                    "reason": "problema apontado só pelo modelo; sem regra para verificar uma reescrita",
+                    "fix": None,
+                }
+            if new is not finding:
+                changed[finding["id"]] = new
+            items.append(item)
+
+        corrected_id = None
+        if changed:
+            corrected = self._corrected_scan(scan, review_id, items, changed)
+            self.scans.save_scan(corrected)
+            corrected_id = corrected["id"]
+        return {
+            "repository_path": str(generator.root),
+            "status": "partial" if errors else "completed",
+            "source_note": (
+                "Revisão estática e segunda opinião do modelo sobre a triagem; nada foi executado. "
+                "A análise original não foi alterada; achados nunca são retirados, só o texto é corrigido."
+            ),
+            "summary": {
+                "items": len(items),
+                "suggestions_accepted": len(changed),
+                "suggestions_discarded": sum(
+                    1 for i in items if i["suggestion"] and i["suggestion"]["status"] == "descartada"
+                ),
+                "second_opinion_disagrees": [
+                    i["finding_id"] for i in items if i["model"] and i["model"]["adherence"] == "divergente"
+                ],
+                "corrected_id": corrected_id,
+            },
+            "items": items, "errors": errors, "files": [], "diff": "",
+        }
+
+    async def _suggest_scan_fix(
+        self, finding: dict[str, Any], code: str, files: FileCache, known: set[str], pins: dict[str, str],
+        rule_issues: list[dict[str, str]], errors: list[dict[str, Any]],
+    ) -> tuple[dict[str, Any], dict[str, Any]]:
+        problems = [i["message"] for i in rule_issues if i["rule"] == "invented-fix"]
+        try:
+            data = _json(await qa_reviewer.rewrite_fix(finding=finding, code=code, problems=problems))
+            fix = RepositoryInspector.redact_secrets(str((data or {}).get("fix", "")).strip())[:800]
+            if not fix:
+                raise ValueError("correção vazia")
+        except (OllamaError, ValueError, AttributeError) as error:
+            errors.append({"item": finding["id"], "stage": "reescrita", "error": str(error)})
+            return finding, {"status": "descartada", "reason": f"reescrita inválida: {error}", "fix": None}
+        candidate = {**finding, "triage": {**finding["triage"], "fix": fix}}
+        remaining = invented_in_fix(fix, candidate, files, known, pins)
+        if remaining or leaked(candidate, files):
+            return finding, {
+                "status": "descartada", "fix": fix,
+                "reason": "a reescrita ainda tem problemas: " + "; ".join(remaining or ["segredo no texto"]),
+            }
+        return candidate, {"status": "aceita", "reason": None, "fix": fix}
+
+    @staticmethod
+    def _corrected_scan(
+        scan: dict[str, Any], review_id: str, items: list[dict[str, Any]], changed: dict[str, dict[str, Any]]
+    ) -> dict[str, Any]:
+        reviewed = {i["finding_id"]: i for i in items}
+        findings = []
+        for finding in scan["findings"]:
+            new = dict(changed.get(finding["id"], finding))
+            if finding["id"] in reviewed:
+                item = reviewed[finding["id"]]
+                new["review"] = {
+                    "review_id": review_id,
+                    "verdict": item["verdict"],
+                    "corrected": finding["id"] in changed,
+                    "second_opinion": item["model"]["second_opinion"] if item["model"] else None,
+                }
+            findings.append(new)
+        corrected = {
+            **scan,
+            "id": f"SS-{uuid.uuid4().hex[:12]}",
+            "source": "qa-reviewer",
+            "reviewed_from": scan["id"],
+            "review_id": review_id,
+            "source_note": (
+                f"Análise corrigida pela revisão {review_id} a partir de {scan['id']}: segredos redigidos e "
+                "correções reescritas aceitas pelas regras. Os achados são os mesmos. "
+                + scan.get("source_note", "")
+            ).strip(),
+            "findings": findings,
+        }
+        corrected.pop("created_at", None)
+        return corrected
+
+
+def numbered_lines(files: FileCache, relative: str, line: int, context: int = 8) -> str:
+    """Código em volta da linha, já redigido: o modelo nunca vê (nem repete) um segredo."""
+    lines = files.lines(relative) or []
+    start = max(1, line - context)
+    return RepositoryInspector.redact_secrets(
+        "\n".join(f"{n}: {lines[n - 1]}" for n in range(start, min(len(lines), line + context) + 1))
+    )
+
+
+def scrub(model: dict[str, Any] | None, literals: list[str]) -> dict[str, Any] | None:
+    """Segunda barreira: tira da resposta do modelo os literais de segredo conhecidos."""
+    if model is None or not literals:
+        return model
+
+    def clean(text: str) -> str:
+        for literal in literals:
+            text = text.replace(literal, "<REDACTED_SECRET>")
+        return text
+
+    return {**model, "explanation": clean(model["explanation"]), "issues": [clean(i) for i in model["issues"]]}
+
+
+def numbered_excerpts(files: FileCache, excerpts: list[dict[str, Any]]) -> str:
+    parts = []
+    for e in excerpts:
+        lines = files.lines(e["file"]) or []
+        body = "\n".join(f"{n}: {lines[n - 1]}" for n in range(e["start"], min(e["end"], len(lines)) + 1))
+        parts.append(f"# {e['file']}:{e['start']}-{e['end']}\n{body}")
+    return RepositoryInspector.redact_secrets("\n\n".join(parts))
+
+
+def _normalize(text: str) -> str:
+    return re.sub(r"\s+", " ", CODE_CITATION.sub("", text)).strip().lower()
+
+
+def match_line(quote: str, lines: list[tuple[str, int, str]]) -> int | None:
+    """Linha do relatório que contém o trecho citado pelo modelo (exato ou parecido)."""
+    wanted = _normalize(quote).strip("-. ")
+    if len(wanted) < 8:
+        return None
+    for _, index, text in lines:
+        if wanted in _normalize(text):
+            return index
+    best = max(lines, key=lambda l: difflib.SequenceMatcher(None, wanted, _normalize(l[2])).ratio(), default=None)
+    if best and difflib.SequenceMatcher(None, wanted, _normalize(best[2])).ratio() >= 0.6:
+        return best[1]
+    return None
+
+
+def parse_investigation_review(raw: str) -> tuple[dict[str, Any], list[dict[str, str]]]:
+    review = parse_model_review(raw, field="assessment", allowed=CASE_ASSESSMENT)
+    data = _json(raw)
+    problems = []
+    for p in (data.get("problems") or [])[:5]:
+        if isinstance(p, dict) and str(p.get("quote", "")).strip():
+            problems.append({
+                "quote": str(p["quote"])[:200],
+                "kind": p.get("kind") if p.get("kind") in {"contradicao", "correcao_inventada", "sem_base"} else "sem_base",
+                "explanation": RepositoryInspector.redact_secrets(str(p.get("explanation", "")).strip())[:300],
+            })
+    review["issues"] = []
+    return review, problems
+
+
+def parse_finding_review(raw: str, finding: dict[str, Any]) -> dict[str, Any]:
+    review = parse_model_review(raw, field="assessment", allowed=SS_ASSESSMENT)
+    data = _json(raw)
+    fix_valid = data.get("fix_valid") if data.get("fix_valid") in {"sim", "nao", "incerto"} else "incerto"
+    triage = finding.get("triage") or {}
+    doubted = triage.get("assessment") in {"possivel_falso_positivo", "incerto"} or finding.get("status") == "dismissed"
+    # Só a direção perigosa eleva o veredito: achado posto em dúvida que a segunda opinião
+    # considera real. Na validação, fix_valid e "falso positivo" do 4B erraram 3 de 5 vezes.
+    disagrees = doubted and review["adherence"] == "provavel"
+    return {
+        "adherence": "divergente" if disagrees else "aderente",
+        "second_opinion": review["adherence"],
+        "fix_valid": fix_valid,
+        "issues": review["issues"][:3],
+        "explanation": review["explanation"],
+    }
+
+
 # Relatório ------------------------------------------------------------------------------
 
 VERDICT_LABEL = {"aprovado": "✅ aprovado", "ajustar": "⚠️ ajustar", "rejeitar": "❌ rejeitar"}
@@ -422,7 +834,9 @@ def to_markdown(review: dict[str, Any]) -> str:
         f"- **Correções aceitas:** {review['summary'].get('suggestions_accepted', 0)}"
         + (" (diff em GET /reviews/{id}/diff)".replace("{id}", review["id"]) if review.get("diff") else "")
         + (f" · desenho corrigido: {review['summary']['corrected_design_id']}"
-           if review["summary"].get("corrected_design_id") else ""),
+           if review["summary"].get("corrected_design_id") else "")
+        + (f" · versão corrigida: {review['summary']['corrected_id']}"
+           if review["summary"].get("corrected_id") else ""),
         "",
         f"> {review['source_note']}",
         "",
@@ -435,11 +849,16 @@ def to_markdown(review: dict[str, Any]) -> str:
         if item.get("function"):
             lines.append(f"Função: `{item['function']}`")
             lines.append("")
+        if item.get("text"):
+            lines += [f"> {item['text']}", ""]
         for found in item["issues"]:
             lines.append(f"- **{found['severity']}** `{found['rule']}`: {found['message']}")
         if item.get("model"):
             m = item["model"]
-            lines.append(f"- **Modelo ({m['adherence']}):** {m['explanation']}")
+            label = m["adherence"]
+            if m.get("second_opinion"):
+                label = f"segunda opinião: {m['second_opinion']}; correção válida: {m['fix_valid']}"
+            lines.append(f"- **Modelo ({label}):** {m['explanation']}")
             lines += [f"  - {text}" for text in m["issues"]]
         suggestion = item.get("suggestion")
         if suggestion:
@@ -447,6 +866,10 @@ def to_markdown(review: dict[str, Any]) -> str:
                          + (f" ({suggestion['reason']})" if suggestion.get("reason") else ""))
             if suggestion.get("code"):
                 lines += ["", "```python", suggestion["code"], "```"]
+            if "text" in suggestion and suggestion["status"] == "aceita":
+                lines.append(f"  - Nova linha: {suggestion['text']}" if suggestion["text"] else "  - Remover a linha")
+            if suggestion.get("fix"):
+                lines.append(f"  - Correção: {suggestion['fix']}")
             if suggestion.get("case"):
                 rewritten = suggestion["case"]
                 lines.append(f"  - Título: {rewritten['title']}")

@@ -240,3 +240,15 @@ Foram incluídos como critérios formais de conclusão:
 - Leitura de status no texto restrita a 200–599 e sem números de id.
 - Validação real: 19 casos em 14,1 min.
 - Suíte: 205 testes.
+
+## 2026-12-19 — Fase 8, etapa 3: QA Reviewer de relatórios
+
+- `POST /reviews` aceita investigações `BI-…` (citações conferidas no código,
+  fato e hipótese sem evidência, nomes inventados, contradições pelo modelo) e
+  análises `SS-…` (segredo vazado com redação automática, correção inventada
+  conferida no projeto, no virtualenv e na biblioteca padrão, segunda opinião
+  sobre a triagem).
+- Correções saem numa nova versão (BI/SS); achados de segurança nunca saem.
+- Código enviado ao modelo é redigido e as respostas são limpas: a 1ª rodada
+  real mostrou o modelo repetindo segredos.
+- Suíte: 219 testes. Fase 8 concluída.

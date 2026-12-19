@@ -715,5 +715,6 @@ class ReviewStore(AuditStore):
         for row in rows:
             review = json.loads(row["payload"])
             for item in review["items"]:
-                latest.setdefault(item["case_id"], (review["id"], item["verdict"]))
+                if item.get("case_id"):
+                    latest.setdefault(item["case_id"], (review["id"], item["verdict"]))
         return {case_id: rid for case_id, (rid, verdict) in latest.items() if verdict == "rejeitar"}

@@ -661,6 +661,8 @@ curl -X POST http://127.0.0.1:8002/reviews -H "Content-Type: application/json" \
 | 13 | `09e9857` | `2026-12-19` | Lucas | **Documentação**: devolve a pendência da auditoria da suíte de testes existente e registra o histórico da etapa 1. | branch `adaptacao-modelos-locais` |
 | 14 | `a5e6253` | `2026-12-19` | Lucas | **Roteiro**: ordem etapa 2 → etapa 3 → agente de análise do projeto → etapa 4 → Fase 9; o modelo detecta e o sistema confere a prova. | branch `adaptacao-etapa-2` |
 | 15 | `d49150f` | `2026-12-19` | Lucas | **Adaptação a modelos locais, etapa 2**: `GuardedProvider` (redação no envio de PEM/`sk-`/GitHub/AWS/Slack e evento `llm_call` por chamada), `app/core/redaction.py`, redação completa do texto livre do QA Analyst, `/health` com provedor e campo `llm` nos registros. Validado com o Ollama real no `eclipsee_backend` (`TD-94d3ee203b83`, `AP-dd97cb6e4225`, `TD-cf4a728cc715`). *(240 testes)* | branch `adaptacao-etapa-2` |
+| 16 | `42932f2` | `2026-12-19` | Lucas | **Documentação**: histórico dos commits da etapa 2. | branch `adaptacao-etapa-2` |
+| 17 | `10fb3e9` | `2026-12-19` | Lucas | **Imports de `unittest.mock` e `request_id` em todos os eventos**: validador completa `patch`/`MagicMock`/`AsyncMock` e afins; `RequestIdMiddleware` liga cada `llm_call` à requisição (`X-Request-ID` em todas as rotas). *(244 testes)* | branch `adaptacao-etapa-2` |
 
 ### 12.2 Marcos cronológicos pré-commit inicial (conforme `docs/08-changelog.md`)
 

@@ -11,8 +11,7 @@ execução local dos arquivos ainda precisa ser confirmada pelo usuário.
 > estado da seção 10 estão **superados**. SQLite ainda não foi introduzido. A
 > visão de produto (seções 2, 5 e 12) e o roteiro (seção 11) continuam válidos.
 >
-> Fonte atual: [`docs/README.md`](docs/README.md) e
-> [`docs/01-estado-atual.md`](docs/01-estado-atual.md).
+> Fonte atual: [`docs/DOCUMENTACAO-COMPLETA.md`](docs/DOCUMENTACAO-COMPLETA.md).
 
 ------------------------------------------------------------------------
 

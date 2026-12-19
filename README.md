@@ -8,7 +8,7 @@ sustentada por uma evidência rastreável.
 Feito com **FastAPI**, usando modelos locais via **Ollama**. Por padrão é o
 `qwen3:4b-instruct`, que roda em CPU. Nenhum código sai da sua máquina.
 
-> Status: **Fases 1 a 7 concluídas** (incluindo Bug Investigator e Security Tester), com 227 testes automatizados passando.
+> Status: **Fases 1 a 8 concluídas** (incluindo Bug Investigator, Security Tester e QA Reviewer), com 227 testes automatizados passando.
 > Projeto em desenvolvimento ativo.
 
 ---
@@ -102,7 +102,7 @@ curl -s http://127.0.0.1:8000/qa-runs/<RUN-id>/report
 ```
 
 Mais exemplos, incluindo Test Designer e Automation Engineer, estão em
-[docs/06-api-e-operacao.md](docs/06-api-e-operacao.md).
+[docs/DOCUMENTACAO-COMPLETA.md](docs/DOCUMENTACAO-COMPLETA.md#114-exemplos-rápidos-de-uso-curl).
 
 ## Endpoints principais
 
@@ -134,7 +134,7 @@ app/
 ├── security/        # Security Tester: regras estáticas, triagem, casos e relatório
 ├── storage/         # persistência SQLite
 └── test_design/     # extração de unidades, geração e exportação de casos
-docs/                # arquitetura, decisões, governança e registro de cada fase
+docs/                # documentação completa consolidada (DOCUMENTACAO-COMPLETA.md)
 tests/               # suíte automatizada (não depende de modelo real)
 ```
 
@@ -162,8 +162,9 @@ A suíte usa um modelo simulado e um banco temporário, então roda sem Ollama.
 
 ## Documentação
 
-A documentação completa, com arquitetura, decisões técnicas, governança e
-segurança e o registro de cada fase, está em [docs/README.md](docs/README.md).
+A documentação completa e consolidada — com arquitetura, decisões técnicas,
+governança e segurança, referência de API e o histórico de cada fase e commit —
+está em [docs/DOCUMENTACAO-COMPLETA.md](docs/DOCUMENTACAO-COMPLETA.md).
 
 ## Limitações conhecidas
 

@@ -1,0 +1,681 @@
+# QA Agent Ecosystem — Documentação Completa Consolidada
+
+**Versão do aplicativo:** `0.1.0`  
+**Data de consolidação:** 19/12/2026  
+**Commit de referência:** `2c36173` (`2026-12-18 22:55:00 -0300`)  
+**Status geral:** Fases 1 a 8 concluídas · **227 testes automatizados coletados** (`pytest --collect-only -q`)
+
+> **Sobre este documento**  
+> Este arquivo compila e reconcilia todos os 16 documentos Markdown de `docs/` (`README.md` e `01` a `15`) com o histórico completo de commits do repositório Git (`0de90e4` → `2c36173`) e com o estado verificável do código (`app/core/config.py`, `app/storage/audit_store.py`, rotas FastAPI e suíte de testes).  
+> Planos técnicos ainda não implementados ficam em arquivos próprios nesta pasta (ex.: [`PLANO-MULTI-PROVIDER-LLM.md`](PLANO-MULTI-PROVIDER-LLM.md)); este documento registra apenas o resumo e as decisões.  
+> O arquivo `../qa-agent-ecosystem-context.md` permanece como registro histórico do planejamento inicial e é **superado** por esta documentação.  
+> Onde os documentos originais divergiam entre si (por exemplo, `01-estado-atual.md` parado na Fase 6), a versão consolidada abaixo adota o estado mais recente comprovado pelo Git e pelo código, preservando o registro histórico das divergências na [Seção 12.3](#123-reconciliação-e-divergências-encontradas).
+
+**Convenção de status adotada nos documentos:** **Confirmado** · **Implementado** · **Validado** · **Planejado** · **Pendente**.
+
+---
+
+## Sumário
+
+1. [Visão Geral, Ambiente e Estado Atual](#1-visão-geral-ambiente-e-estado-atual)
+2. [Arquitetura e Camadas do Sistema](#2-arquitetura-e-camadas-do-sistema)
+3. [Governança, Segurança e Proteção de Segredos](#3-governança-segurança-e-proteção-de-segredos)
+4. [Decisões Técnicas e Roteiro](#4-decisões-técnicas-e-roteiro)
+5. [Fases 1 e 2 — API, QA Analyst e Inspeção Segura](#5-fases-1-e-2--api-qa-analyst-e-inspeção-segura)
+6. [Fases 3 e 4 — Execução Controlada, Orquestrador e Quality Gate](#6-fases-3-e-4--execução-controlada-orquestrador-e-quality-gate)
+7. [Fase 5 — Test Designer](#7-fase-5--test-designer)
+8. [Fase 6 — Automation Engineer](#8-fase-6--automation-engineer)
+9. [Fase 7 — Bug Investigator e Security Tester (7b)](#9-fase-7--bug-investigator-e-security-tester-7b)
+10. [Fase 8 — QA Reviewer](#10-fase-8--qa-reviewer)
+11. [Referência de API, Configuração e Operação Local](#11-referência-de-api-configuração-e-operação-local)
+12. [Histórico de Commits, Evolução e Reconciliação](#12-histórico-de-commits-evolução-e-reconciliação)
+
+---
+
+## 1. Visão Geral, Ambiente e Estado Atual
+
+### 1.1 Objetivo
+
+Construir um ecossistema local de agentes especializados em **Quality Assurance (QA)** com **autonomia controlada** e **aprovação humana** para ações de impacto. Toda conclusão precisa ser sustentada por evidência rastreável, separando fatos observados, hipóteses, informações ausentes e recomendações.
+
+### 1.2 Ambiente confirmado
+
+- **Sistema operacional:** Fedora 44.
+- **Hardware:** Acer Aspire 5, Intel Core i5-12450H, ~16 GiB RAM, GPU Intel UHD integrada (inferência em CPU).
+- **Runtime local de IA:** Ollama acessível em `127.0.0.1:11434`.
+- **Modelo inicialmente instalado:** `qwen3:4b`.
+- **Modelo recomendado e padrão:** `qwen3:4b-instruct` (`OLLAMA_THINK=false`).
+- **Python / dependências base** (`requirements.txt`): `fastapi`, `uvicorn[standard]`, `httpx`, `pydantic`, `pydantic-settings`, `pytest`, `pytest-asyncio`. Versões testadas fixadas em `requirements.lock`.
+
+### 1.3 Resumo do que está implementado (Fases 1 a 8)
+
+| Área | Identificadores | Status |
+|---|---|---|
+| API FastAPI, métricas, auditoria e cliente Ollama | `request_id` / `X-Request-ID` | Implementado e validado |
+| `QAAnalyst` (texto livre e análise de repositório em lotes) | `QAAnalysisStructured` | Implementado e validado |
+| `RepositoryInspector` (somente leitura, allowlist, redação, Git) | `skipped_breakdown` | Implementado e validado |
+| Execução controlada de `pytest` (e `ruff`/`mypy` se instalados) | `EXR-…`, `EV-…` | Implementado e validado |
+| `QAOrchestrator` e `QualityGateEvaluator` (`qg-1` → `qg-2`) | `RUN-…` | Implementado e validado |
+| `TestDesigner` (extração AST, `batch`/`per_type`, export JSON/MD) | `TD-…`, `TC-…`, `U-…` | Implementado e validado |
+| `AutomationEngineer` (Pytest e Playwright de endpoints, diff) | `AP-…` | Implementado e validado |
+| `BugInvestigator` (localização, trechos, `git log`, citações) | `BI-…` | Implementado e validado |
+| `SecurityTester` (regras AST, triagem, casos fixos, `qg-2`) | `SS-…`, `SF-…` | Implementado e validado |
+| `QAReviewer` (revisão de `AP-`, `TD-`, `BI-`, `SS-`, provas) | `RV-…` | Implementado e validado |
+| Persistência SQLite (`data/qa_orchestrator.db`) | 10 tabelas | Implementado |
+| Suíte automatizada (independente do Ollama) | **227 testes** (`testpaths = tests`) | Coletada e validada nas fases |
+
+### 1.4 Pendências e limitações conhecidas
+
+- **Suporte a múltiplos provedores de modelo** (Anthropic, OpenAI, Gemini além do Ollama) — requisito confirmado em 15/12/2026, ainda não implementado; adiado até a conclusão do escopo com modelo local (decisão de 19/12/2026, ver Seção 4.3).
+- **Redação no envio ao modelo:** a redação de segredos ocorre na leitura de arquivos, trechos e relatos, mas `POST /agents/qa-analyst/run` envia `project_context` ao modelo **sem** `redact_secrets` (`app/main.py`).
+- **Autenticação de usuários:** `requested_by` e `decided_by` são texto livre; ações sensíveis (aprovação de execução e descarte de achado de segurança) são protegidas apenas por `APPROVAL_TOKEN`.
+- **Isolamento por container ou namespace:** execuções da Fase 3 rodam sem container/namespace; testes podem acessar rede e sistema de arquivos (alterações no repositório são detectadas, não impedidas).
+- **Concorrência nas chamadas ao modelo:** execuções de comandos têm limite (`EXECUTION_MAX_CONCURRENCY`), mas chamadas ao Ollama não possuem fila/limite de concorrência.
+- **Ferramentas opcionais:** `ruff` e `mypy` constam na política da Fase 3, mas não estavam instalados no ambiente validado.
+- **Inspeção e Git:** detecção de frameworks baseada apenas em nomes de arquivos; leitor de metadados Git da Fase 2 não lê `packed-refs`.
+- **Redação de segredos:** baseada em padrões; formatos não previstos podem passar (mitigado por correções contínuas, ver Seção 3.2).
+- **Linguagens suportadas:** extração AST de unidades (Fase 5), regras de segurança (Fase 7b) e extração de funções (Fase 7/8) cobrem apenas código Python.
+- **Playwright:** cobre apenas endpoints (API de requisições síncrona), não interface com navegador.
+- **Desempenho em CPU:** com `qwen3:4b-instruct`, chamadas levam de ~10 s a vários minutos; revisão humana permanece obrigatória devido a alucinações/falsos alarmes ocasionais do modelo de 4B.
+- **Limites calibrados para um único modelo:** tamanhos de lote, trechos e tetos de saída estão fixos no código, calibrados para `qwen3:4b-instruct` em CPU; `/no_think` (específico do Qwen) está embutido nos prompts dos agentes.
+
+---
+
+## 2. Arquitetura e Camadas do Sistema
+
+### 2.1 Fluxo geral — Implementado
+
+Rotas marcadas com `[fora do fluxo principal]` continuam implementadas e testadas, mas não fazem parte do fluxo principal desde a decisão de 15/12/2026 (ver Seção 4.1).
+
+```text
+Cliente HTTP -> FastAPI (app/main.py + app/api/*)
+  |
+  +-> /agents/qa-analyst/run ----------------------------------+
+  +-> /repositories/inspect  -> RepositoryInspector            |
+  +-> /repositories/analyze  -> RepositoryInspector -> lotes ->+-> QAAnalyst -> OllamaClient -> Ollama (qwen3:4b-instruct)
+  |
+  +-> /executions/requests   -> ApprovalService -> CommandExecutionPolicy (allowlist)   [fora do fluxo principal]
+  |   /.../approve|reject    -> X-Approval-Token
+  |   /.../run               -> ApprovalService -> CommandExecutor (subprocesso limitado) -> EV-… (SQLite)
+  |   /executions/analyze    -> evidências -> QAAnalyst -> verificação de citações
+  |
+  +-> /qa-runs               -> QAOrchestrator (máquina de estados, QARunStore)         [fora do fluxo principal]
+  |                             inspeção -> QAAnalyst -> VerificationPlanner -> ApprovalService
+  |                             [aprovação humana] -> /advance -> execução -> QualityGateEvaluator (qg-2)
+  |                             (opcionalmente integra security_scan_id) -> análise final -> relatório
+  |
+  +-> /test-designs          -> extração AST (unidades) -> lotes/per_type -> TestDesigner (JSON Schema)
+  |                             -> validação determinística -> TC-… + lacunas -> SQLite -> export JSON/MD
+  |
+  +-> /automation-proposals  -> casos escolhidos -> TestGenerator / AutomationEngineer (1 por caso)
+  |                             -> validação estática (AST) -> tests/generated/test_ap_*.py -> diff (git apply)
+  |
+  +-> /bug-investigations    -> relato (descrição/saída/log) -> localização + trechos + git log (RO)
+  |                             -> BugInvestigator (7 seções) -> checagem de citações -> SQLite
+  |
+  +-> /security-scans        -> regras AST + rotas/auth + CORS + upload + dependências -> SF-…
+  |                             -> triagem (modelo) + casos fixos em TD-… -> SQLite -> descarte (token)
+  |
+  +-> /reviews               -> alvo AP- / TD- / BI- / SS- -> regras determinísticas + opinião do modelo
+                                -> prova obrigatória -> correção sugerida (novo diff / TD- / BI- / SS-)
+
+Transversal: AuditLog (memória + log JSON + SQLite), Metrics (/metrics), Settings (.env)
+```
+
+### 2.2 Camadas e módulos — Implementado
+
+| Caminho | Responsabilidade | Introduzido/alterado em |
+|---|---|---|
+| `app/main.py` | API principal, rotas base/repositório, orquestração dos lotes e `run()` com host/porta configuráveis. | `0de90e4`, `1965081`, `6c4f2a0`, `d90223f`, `7657e20` |
+| `app/core/config.py` | Configuração por ambiente (`Settings` via `pydantic-settings`). | `0de90e4` |
+| `app/core/ollama.py` | Cliente HTTP assíncrono para Ollama (`chat`, `health_check`, `response_schema`, `OllamaError`). | `0de90e4` |
+| `app/core/audit.py` | Auditoria em log JSON persistida no `AuditStore`. | `0de90e4` |
+| `app/core/metrics.py` | Contadores e duração média das análises. | `0de90e4` |
+| `app/agents/qa_analyst.py` | Instruções e comportamento do `QAAnalyst`. | `0de90e4` |
+| `app/agents/case_designer.py` | Agente `TestDesigner` e JSON Schema da resposta. | `0de90e4` |
+| `app/agents/automation_engineer.py` | Agente `AutomationEngineer` / `TestGenerator` e regras por framework. | `0de90e4`, `1965081`, `7657e20` |
+| `app/agents/bug_investigator.py` | Agente `BugInvestigator` (relatório em 7 seções). | `6c4f2a0` |
+| `app/agents/security_tester.py` | Agente `SecurityTester` (triagem dos achados). | `d90223f` |
+| `app/agents/qa_reviewer.py` | Agente `QAReviewer` (testes, casos, investigações e segurança). | `7657e20`, `ca4bd51`, `372a2cc`, `2c36173` |
+| `app/schemas/qa_analysis.py` | Contrato estruturado Pydantic e parser das seis seções. | `0de90e4` |
+| `app/repositories/inspector.py` | Allowlist, inventário, leitura controlada, redação de segredos, lotes e metadados Git. | `0de90e4`, `d90223f` |
+| `app/execution/policy.py` | `CommandExecutionPolicy`: allowlist de comandos, flags, valores e caminhos. | `0de90e4` |
+| `app/execution/approvals.py` | `ApprovalService`: ciclo de vida das aprovações e execução única. | `0de90e4` |
+| `app/execution/executor.py` | `CommandExecutor`: processo isolado, `setrlimit`, timeout, redação e instantâneo. | `0de90e4` |
+| `app/execution/container.py` | Injeção/montagem dos serviços e stores a partir de `Settings`. | `0de90e4` → `372a2cc` |
+| `app/execution/evidence_analysis.py` | Análise de evidências pelo modelo com `execution_facts` e checagem de citações. | `0de90e4` |
+| `app/orchestration/planner.py` | `VerificationPlanner`: propostas validadas na política. | `0de90e4` |
+| `app/orchestration/quality_gate.py` | `QualityGateEvaluator`: veredito determinístico (`qg-1` → `qg-2`). | `0de90e4`, `d90223f` |
+| `app/orchestration/orchestrator.py` | `QAOrchestrator`: máquina de estados das sessões de QA. | `0de90e4`, `d90223f` |
+| `app/test_design/units.py` | Extração AST de unidades Python e resolução de prefixos FastAPI. | `0de90e4`, `1965081` |
+| `app/test_design/service.py` | Geração em lotes/`per_type`, validação, cobertura e lacunas. | `0de90e4` |
+| `app/test_design/export.py` | Exportação Markdown/JSON de desenhos de teste. | `0de90e4`, `d90223f`, `cbbe493` |
+| `app/automation/codegen.py` | Validação estática AST, montagem do arquivo, checagem de imports/nomes e diff. | `0de90e4`, `1965081` |
+| `app/automation/service.py` | Geração por caso (`TestGenerator`), avisos de revisão, persistência e auditoria. | `0de90e4`, `1965081`, `7657e20`, `ca4bd51` |
+| `app/investigation/collector.py` | Localização de falhas, trechos numerados e `git log` seguro. | `6c4f2a0` |
+| `app/investigation/service.py` | Checagem de citações, persistência e auditoria. | `6c4f2a0` |
+| `app/security/rules.py` | Regras estáticas AST (código, rotas/auth FastAPI, CORS, upload, dependências). | `d90223f` |
+| `app/security/service.py` | Execução da varredura, triagem, casos fixos, descarte humano e relatório. | `d90223f`, `cbbe493` |
+| `app/review/generated_tests.py` | Regras determinísticas de revisão de testes gerados (`AP-`). | `7657e20`, `ca4bd51` |
+| `app/review/cases.py` | Regras determinísticas de revisão de casos (`TD-`). | `ca4bd51` |
+| `app/review/reports.py` | Regras de revisão de relatórios (`BI-`, `SS-`), `invented-fix`, SQL e redação. | `372a2cc`, `2c36173` |
+| `app/review/service.py` | Orquestração da revisão, prova obrigatória, reescritas e novas versões. | `7657e20`, `ca4bd51`, `372a2cc`, `2c36173` |
+| `app/storage/audit_store.py` | Persistência SQLite (7 classes *Store*, 10 tabelas). | `0de90e4` → `372a2cc` |
+| `app/api/*.py` | Rotas FastAPI: `executions`, `runs`, `case_designs`, `automation`, `bug_investigations`, `security_scans`, `reviews`. | `0de90e4` → `7657e20` |
+| `tests/` | Suíte automatizada (12 arquivos de teste, incluindo `tests/generated/test_ap_b7032ef059c7.py`). | `0de90e4` → `2c36173` |
+
+### 2.3 Persistência SQLite (`app/storage/audit_store.py`)
+
+- **Classes:** `AuditStore`, `QARunStore(AuditStore)`, `TestDesignStore(AuditStore)`, `AutomationProposalStore(TestDesignStore)`, `BugInvestigationStore(AuditStore)`, `SecurityScanStore(TestDesignStore)`, `ReviewStore(AuditStore)`.
+- **Tabelas:** `audit_events`, `execution_requests`, `evidences`, `qa_runs`, `qa_run_steps`, `test_designs`, `automation_proposals`, `bug_investigations`, `security_scans`, `reviews`.
+
+### 2.4 Arquitetura futura — Planejado
+
+LangGraph só deve ser adotado na Fase 9, quando existir fluxo multiagente com estado compartilhado e interdependência real entre agentes. A Fase 10 prevê memória semântica (ChromaDB) e integrações (GitHub, CI/CD).
+
+---
+
+## 3. Governança, Segurança e Proteção de Segredos
+
+### 3.1 Princípio de autonomia controlada e 10 regras obrigatórias
+
+O sistema pode analisar contexto, planejar tarefas e produzir recomendações. Ações com impacto exigem aprovação humana explícita.
+
+| # | Regra | Status consolidado (após Fases 1–8) |
+|---|---|---|
+| 1 | Privilégio mínimo por agente | **Parcial** — agentes analíticos não têm ferramentas de escrita; execuções passam pelo `CommandExecutor` apenas com aprovação e allowlist. Sem permissões granulares por agente. |
+| 2 | Allowlist para acesso a repositórios | **Implementado** — `REPOSITORY_ALLOWED_ROOTS`; acesso negado por padrão. |
+| 3 | Separação entre leitura e escrita | **Implementado** — agentes não escrevem no repositório analisado; propostas saem como diff para `git apply`. |
+| 4 | Aprovação para comandos, alterações, commits, pushes, PRs e deploys | **Implementado para comandos e descarte de segurança** — `X-Approval-Token` (comparação em tempo constante, uso único e TTL nas execuções; bloqueado sem token). Operações Git de escrita não existem. |
+| 5 | Execução isolada para ferramentas externas | **Parcial** — sem shell, ambiente mínimo, `HOME`/`TMPDIR` temporários, `setrlimit`, timeout e encerramento de grupo de processos; **sem** container/namespace (rede e filesystem acessíveis). |
+| 6 | Exclusão de segredos antes de enviar conteúdo ao modelo | **Implementado (por padrões)** — ver Seção 3.2; reforçado nas Fases 7b e 8. |
+| 7 | Proteção contra prompt injection em conteúdo externo | **Parcial** — código, logs, commits e documentação marcados como dado não confiável no prompt; sem detecção ativa. |
+| 8 | Registro de solicitante, agente, ferramenta, argumentos, aprovação, resultado e timestamp | **Implementado** — persistido em SQLite (`audit_events`, `execution_requests`, `evidences` e tabelas de domínio). Solicitante/aprovador são texto livre (sem autenticação). |
+| 9 | Limites de CPU, memória, tempo, saída e concorrência | **Implementado para execuções** — timeout, `RLIMIT_AS`, `RLIMIT_CPU`, `RLIMIT_FSIZE`, saída limitada e `EXECUTION_MAX_CONCURRENCY`. Chamadas ao modelo têm timeout e limite de tokens, sem limite de concorrência. |
+| 10 | Evidências vinculadas a toda conclusão sobre execução/análise | **Implementado** — evidências `EV-…` com `execution_facts` determinísticos; checagem de citações em análises de execução, Bug Investigator (`BI-…`) e QA Reviewer (`RV-…`). |
+
+### 3.2 Proteção e redação de segredos — Implementado
+
+**Arquivos nunca lidos nem listados:**
+- `.env` e qualquer `.env.*` (exceto `.env.example`, `.env.sample`, `.env.template`, `.env.dist`), `.envrc`;
+- `.netrc`, `.pgpass`, `.npmrc`, `.pypirc`, `.htpasswd`;
+- chaves SSH (`id_rsa`, `id_dsa`, `id_ecdsa`, `id_ed25519`);
+- `credentials.json`, `secrets.json` e nomes contendo `secret`, `credential` ou `private_key`;
+- extensões `.pem`, `.key`, `.p12`, `.pfx`, `.crt`, `.jks`, `.keystore`, `.kdbx`.
+
+**Redação aplicada ao conteúdo lido (`RepositoryInspector.redact_secrets`):**
+- atribuições cujo nome contém `password`, `passwd`, `pwd`, `secret`, `token`, `api_key`/`apikey`, `private_key`, `access_key` ou `credential`, em qualquer posição da linha, com ou sem aspas (`.env`, JSON, YAML, código);
+- **correção da Fase 7b (`d90223f`):** passou a cobrir **atribuições anotadas** (`chave: str = "valor"`), que antes trocavam apenas o tipo e mantinham o valor;
+- credenciais em URLs (`scheme://usuario:senha@host`);
+- formatos conhecidos: blocos PEM, `sk-…`, tokens GitHub (`ghp_`, `github_pat_` etc.), AWS `AKIA…`, Slack `xox…`, JWT e `Bearer …`;
+- valores numéricos, booleanos e vazios não são redigidos (preserva `OLLAMA_MAX_OUTPUT_TOKENS=1200`, etc.).
+
+**Evoluções de segurança em fases posteriores:**
+- **Fase 5 (`TestDesigner`):** primeira fase a enviar código de implementação (redigido, ≤ 1.500 bytes por unidade) ao modelo local; links simbólicos e arquivos > 200 KB são pulados.
+- **Fase 7 (`BugInvestigator`):** `git log` executado sem shell, com timeout, sem config global/sistema e com `log.showSignature`, pager e `core.fsmonitor` desligados; autor dos commits não é coletado.
+- **Fase 7b (`SecurityTester`):** evidência de `hardcoded-secret` mostra apenas `nome = <REDACTED_SECRET>`; evidência de URL com credencial mostra `URL com credencial embutida: <REDACTED_SECRET>`; prompt explica o significado do marcador.
+- **Fase 8 (`QAReviewer`):** após vazamento detectado na 1ª rodada da etapa 3, o código e os achados enviados ao modelo são sempre redigidos, as respostas passam por segunda limpeza com os literais conhecidos e o marcador usado no prompt passou a ser descritivo (`<SEGREDO_REAL_OCULTO: senha em URL>`).
+
+### 3.3 Classificação de afirmações
+
+- **Fato:** diretamente observado em uma fonte verificável.
+- **Hipótese:** interpretação que precisa de investigação.
+- **Recomendação:** ação sugerida, não executada.
+- **Evidência:** log, arquivo, resultado ou artefato verificável (`EV-…`, `arquivo:linha`, `commit`).
+
+---
+
+## 4. Decisões Técnicas e Roteiro
+
+### 4.1 Decisões confirmadas
+
+| Tema | Decisão |
+|---|---|
+| Escopo | QA completo |
+| Autonomia | Controlada |
+| Interface inicial | API REST local |
+| Runtime | Ollama |
+| Modelo de trabalho | `qwen3:4b-instruct` (substituiu `qwen3:4b`, que expunha raciocínio em inglês e tinha baixa aderência ao formato) |
+| Framework HTTP / linguagem | FastAPI / Python |
+| Persistência inicial | SQLite (`sqlite3` da biblioteca padrão), desde a Fase 3 |
+| Aprovação humana | `APPROVAL_TOKEN` via `X-Approval-Token`; desabilitada sem token |
+| Execução de comandos | Allowlist `python -m <ferramenta>`, sem shell, ambiente mínimo e `setrlimit` |
+| Quality Gate | Determinístico (`qg-1` → `qg-2` com segurança desde a Fase 7b); o modelo apenas explica o veredito |
+| Orquestração atual | Máquina de estados própria em SQLite; LangGraph adiado para a Fase 9 |
+| Planejamento de verificações | Determinístico a partir do inventário; o modelo não propõe comandos |
+| Test Designer | Unidades por AST; JSON Schema (`format` do Ollama); IDs, validação e lacunas determinísticos |
+| Automation Engineer | Apenas propõe diff; validação estática por AST; modelos de código prontos no prompt |
+| Security Tester | Regras determinísticas encontram, IA apenas faz triagem; casos gerados por modelos fixos |
+| QA Reviewer | Regras determinísticas decidem; modelo apenas eleva `aprovado → ajustar` ou aponta contradição com prova obrigatória; originais intactos |
+| Fluxo principal (15/12/2026) | **Agentes não executam os testes do projeto analisado:** o fluxo principal é análise → Test Designer → Automation Engineer (execução das Fases 3 e 4 usa o Python do orquestrador e falha em projetos com dependências próprias; código permanece fora do fluxo principal) |
+| Integração entre agentes (15/12/2026) | Cada agente é independente, com endpoint, saída estruturada e IDs próprios (`RUN-`, `EXR-`, `EV-`, `TD-`, `TC-`, `AP-`, `BI-`, `SS-`, `SF-`, `RV-`). Encadeamento automático fica para a Fase 9 |
+| Memória semântica | Posterior (Fase 10), se houver caso de uso |
+| Público e forma de uso (18/12/2026) | QA com noção de terminal; ferramenta **individual e local** primeiro. CLI é a primeira interface prevista; tarefas assíncronas no backend são a base de qualquer interface. Login multiusuário não é necessário agora |
+| Ordem modelo local × provedores remotos (16/12 e 19/12/2026) | Concluir primeiro todo o escopo (incluindo a orquestração) com modelo local via Ollama; provedores remotos só depois (Seção 4.3). **Antes da Fase 9**, tornar o lado local adaptável a modelos mais fortes e mais fracos (perfis por modelo) |
+
+### 4.2 Decisões adiadas
+
+- **LangGraph:** avaliar na Fase 9 (múltiplos agentes com estado compartilhado).
+- **PostgreSQL:** se houver necessidade de concorrência ou centralização.
+- **ChromaDB:** quando houver dados e casos reais de busca semântica.
+- **Interface web:** fora do escopo inicial (CLI vem antes).
+- **Versão compartilhada (servidor de equipe):** ideia futura, sem arquitetura definida e fora dos planos atuais.
+- **Isolamento por container/namespace:** evolução pendente para execuções.
+- **Autenticação de usuários:** obrigatória antes de expor a API fora de `127.0.0.1` ou ter múltiplos aprovadores.
+
+### 4.3 Requisito confirmado: múltiplos provedores de modelo (15/12/2026) — Pendente
+
+O sistema deverá funcionar com **Ollama (local), Gemini, Anthropic e OpenAI**, escolhidos pelo QA por configuração e chave própria.
+
+**Ordem decidida (16/12, reafirmada em 19/12/2026):** concluir primeiro todo o escopo com modelo local; provedores remotos vêm depois, começando pelo **Gemini**. Ao mexer nos agentes até lá, não aumentar o acoplamento ao `ollama_client`.
+
+**Princípios** (detalhes técnicos, mapa de acoplamento e passos em [`PLANO-MULTI-PROVIDER-LLM.md`](PLANO-MULTI-PROVIDER-LLM.md)):
+- Interface única `LLMProvider` com um arquivo por integração; particularidades de modelo (ex.: `/no_think` do Qwen) ficam só no adaptador.
+- Envio a provedor remoto exige **opt-in explícito** (bloqueado por padrão), redação de segredos em todo envio e registro de provedor/modelo na auditoria.
+- Regras determinísticas, Quality Gate e validações continuam decidindo, independentemente do modelo.
+
+**A confirmar antes de implementar:** a assinatura "Google Gemini Pro" (app) não inclui chave da API Gemini, que é cobrada à parte (Google AI Studio).
+
+### 4.4 Ordem das fases e roteiro
+
+A execução controlada (Fase 3) e o orquestrador com Quality Gate (Fase 4) foram antecipados na concepção original para fundamentar análises em fatos executados; as fases seguintes foram renumeradas.
+
+| Fase | Tema | Status |
+|---|---|---|
+| 1 | API e QA Analyst | **Concluída** |
+| 2 | Inspeção segura de repositórios | **Concluída** |
+| 3 | Execução controlada de testes e evidências | **Concluída** |
+| 4 | Orquestrador de QA e Quality Gate determinístico | **Concluída** |
+| 5 | Test Designer | **Concluída** |
+| 6 | Automation Engineer | **Concluída** |
+| 7 (a) | Bug Investigator | **Concluída** |
+| 7b | Security Tester | **Concluída** |
+| 8 | QA Reviewer (etapas 1, 2 e 3) | **Concluída** |
+| Antes da 9 | Adaptação a modelos locais de portes diferentes: interface `LLMProvider` só com Ollama, perfis por modelo, redação no envio, auditoria de provider/modelo ([plano](PLANO-MULTI-PROVIDER-LLM.md), passos 1, 2 e 5) | Planejada (próxima) |
+| 9 | Orquestração multiagente com LangGraph | Planejada |
+| 10 | Memória semântica (ChromaDB) e integrações (GitHub, CI/CD) | Planejada |
+| — | Provedores remotos de modelo (Gemini, Anthropic, OpenAI) | Planejado, depois do escopo local ([plano](PLANO-MULTI-PROVIDER-LLM.md)) |
+
+---
+
+## 5. Fases 1 e 2 — API, QA Analyst e Inspeção Segura
+
+### 5.1 Fase 1 — API e QA Analyst (`Concluída`)
+
+- **Objetivo:** validar comunicação FastAPI ↔ Python ↔ Ollama com um único agente recebendo contexto textual.
+- **Fora do escopo inicial:** leitura automática de repositórios, execução de comandos, escrita em arquivos, LangGraph, banco de dados e UI web.
+- **Contrato comportamental do `QAAnalyst`:**
+  - Responder em português brasileiro;
+  - Separar `FATO OBSERVADO`, `HIPÓTESE`, `INFORMAÇÃO AUSENTE` e `RECOMENDAÇÃO`;
+  - Usar `Risco identificado` somente com evidência explícita e `Risco a investigar` para possibilidades não confirmadas;
+  - Usar impacto e probabilidade `não determinável` sem evidência;
+  - Marcar cenários como `recomendado, não executado`;
+  - *(Correção posterior em 15/12/2026)*: removida regra acoplada ao exemplo de login; regra genérica obriga usar apenas funcionalidades/arquivos informados no contexto.
+- **Resposta estruturada (`QAAnalysisStructured`):** `summary`, `problems`, `risks`, `test_scenarios`, `recommendations`, `investigations`, `evidence_references` (adicionada na Fase 3) e `raw_text`.
+- **Critérios concluídos:** venv, cliente Ollama, API, agente, testes básicos, chamada real validada, contrato Pydantic, logs/auditoria, `/metrics` e `requirements.lock`.
+
+### 5.2 Fase 2 — Inspeção segura de repositórios (`Concluída`)
+
+- **Objetivo:** analisar projeto autorizado em modo somente leitura, tratando conteúdo do repositório como dado não confiável.
+- **Fluxo:** validar caminho contra `REPOSITORY_ALLOWED_ROOTS` → detectar linguagens/frameworks → listar arquivos relevantes ignorando sensíveis e gerados (`.venv`, `__pycache__`, `.pytest_cache`, `dist`, `build`, `.mypy_cache`, `.tox`) → ler documentação, configurações e testes (com redação) → coletar metadados Git sem subprocessos → produzir inventário com `skipped_breakdown` (sem expor nomes sensíveis) → enviar ao `QAAnalyst`.
+- **Limites e lotes em `/repositories/analyze`:**
+  - Por padrão (ajustado em `1965081`), `include_content=true` com até **18 KB** de conteúdo controlado (antes: 2.000 bytes).
+  - Conteúdo > ~6.000 bytes é dividido em lotes (análise intermediária até 300 tokens); apenas os resultados intermediários vão para a consolidação final.
+  - Consolidação padrão usa uma chamada de até **1.200 tokens**; `max_consolidation_blocks` (1–3) habilita blocos fixos de 800 tokens (resumo/problemas; riscos/cenários; recomendações/investigações).
+- **Validação realizada:** inventário real de `/home/esquilage/qa_orchestrator` (identificou Python e Pytest sem alterar arquivos) e análise real consolidada com `structured_analysis` completo.
+- **Limites conhecidos:** detecção de frameworks por nomes simples de arquivo; redação por padrões; leitor Git não lê `packed-refs`.
+
+---
+
+## 6. Fases 3 e 4 — Execução Controlada, Orquestrador e Quality Gate
+
+*(Nota: conforme decisão de 15/12/2026 em `07-decisoes-tecnicas.md`, os módulos das Fases 3 e 4 permanecem implementados e funcionais, mas fora do fluxo principal sem execução.)*
+
+### 6.1 Fase 3 — Execução controlada de testes e coleta de evidências (`Concluída`)
+
+- **Componentes:** `CommandExecutionPolicy` (`app/execution/policy.py`), `AuditStore` (`app/storage/audit_store.py`), `ApprovalService` (`app/execution/approvals.py`), `CommandExecutor` (`app/execution/executor.py`), `app/api/executions.py`.
+- **Ciclo de vida da solicitação (`EXR-…`):**
+  ```text
+  pending --aprovar (token)--> approved --run--> running --> executed (processo terminou)
+     |                            |                     \--> failed   (timeout ou erro ao iniciar)
+     +--rejeitar (token)--> rejected <--rejeitar--+
+                                  approved --prazo vencido--> expired
+  ```
+  - Transições atômicas (`UPDATE ... WHERE status IN (...)`): aprovação de **uso único**, com TTL (`APPROVAL_TTL_SECONDS`, padrão 900 s).
+  - Revalidação do `argv` contra a política antes de executar; divergência recusa a execução.
+- **Aprovação humana:** header `X-Approval-Token` comparado em tempo constante a `APPROVAL_TOKEN`. Sem token configurado → `503` (bloqueado por padrão).
+- **Comandos permitidos (`<python da API> -m <módulo>`):**
+
+  | Comando | Argumentos fixos | Flags permitidas | Disponível |
+  |---|---|---|---|
+  | `pytest` | `-p no:cacheprovider --color=no` | `-q -v -x -rA -rf --no-header --collect-only --tb=… --maxfail=N -k <expr>`, caminhos/IDs `arquivo::teste` | Sim |
+  | `ruff` | `check --no-fix --no-cache --output-format=concise` | `--statistics`, caminhos | Não instalado |
+  | `mypy` | `--cache-dir=/dev/null --no-color-output` | `--ignore-missing-imports --strict`, caminhos | Não instalado |
+
+- **Isolamento e limites:** `create_subprocess_exec` (nunca `shell=True`), `stdin` fechado, nova sessão/grupo de processos, ambiente mínimo (`HOME`/`TMPDIR` temporários, `PYTHONDONTWRITEBYTECODE=1`), `setrlimit` (`RLIMIT_AS`, CPU, `RLIMIT_FSIZE`, core 0), timeout, saída limitada e redigida, concorrência (`EXECUTION_MAX_CONCURRENCY`), instantâneo antes/depois (`repository_modified` e `repository_changes`; ignora `.git`, `.venv`, `venv`, `node_modules`).
+- **Evidência (`EV-xxxxxxxxxxxx`):** `argv`, `cwd`, `exit_code`, `timed_out`, duração, timestamps, `stdout`/`stderr` redigidos e truncados, `output_sha256`, alterações e limites aplicados.
+- **Integração com `QAAnalyst` (`POST /executions/analyze`):** até 5 `evidence_ids`; retorna `execution_facts` determinísticos (fonte confiável), análise, `cited_evidence_ids`, `uncited_evidence_ids`, `unknown_evidence_references` e `citations_complete`. O objetivo enviado ao modelo já inclui linhas de citação prontas.
+- **Validação real (15/12/2026, porta 8013):** `pytest -q tests` → `EV-2c4f34d4b875` (`exit_code 0`, `58 passed`, 3,4 s), bloqueios `409`/`403` confirmados, `pytest -p evil` auditado como `command_denied`, nenhum arquivo alterado, `citations_complete: true`.
+
+### 6.2 Fase 4 — Orquestrador de QA e Quality Gate (`Concluída`)
+
+- **Componentes:** `QARunStore` (`qa_runs`, `qa_run_steps`), `VerificationPlanner`, `QualityGateEvaluator`, `QAOrchestrator`, `evidence_analysis.py`, `app/api/runs.py`.
+- **Ciclo de vida da sessão (`RUN-…`):**
+  ```text
+  created -> inspecting -> analyzing_context -> awaiting_approval
+    -> executing -> evaluating_gate -> completed (PASS | FAIL | INCONCLUSIVE)
+    (ou evaluating_gate sem verificações válidas; ou cancelled / expired; ou failed em erro interno)
+  ```
+  - Cada transição é gravada em `qa_run_steps` na mesma transação SQLite e gera evento de auditoria (`operation = qa_run`).
+  - O orquestrador não conhece `APPROVAL_TOKEN`: cria solicitações com `requested_by = qa-orchestrator:<RUN-id>`.
+  - `POST /qa-runs/{id}/advance` é retomável; `asyncio.Lock` protege por processo e `UPDATE` atômico entre processos (`409`).
+- **Planejamento determinístico:** sem `verifications`, se houver testes Python propõe `pytest -q --tb=short` (obrigatória). Com `verifications`, valida até 10 itens na política (inválidas viram `valid: false` sem solicitação). O modelo não propõe comandos.
+- **Regras do Quality Gate (`qg-1`, evoluído para `qg-2` na Fase 7b):**
+  - Precedência: **`FAIL > INCONCLUSIVE > PASS`**.
+  - `FAIL`: qualquer evidência com `exit_code != 0`, `timed_out` ou `repository_modified` (mesmo opcional), violação crítica de política ou *(qg-2)* achado de segurança **crítico** aberto (`security_critical`).
+  - `INCONCLUSIVE`: nenhuma verificação obrigatória planejada; obrigatória sem evidência aprovada; *(qg-2)* achado de segurança **alto** aberto (`security_review`) ou análise apontada inexistente (`security_scan_missing`).
+  - `PASS`: todas as obrigatórias (ao menos uma) com `EV-*`, `exit_code == 0`, sem timeout, sem modificação e sem achados críticos/altos abertos.
+- **Relatório (`GET /qa-runs/{id}/report`):** chaves `run`, `inventory_summary` (com `skipped_breakdown` e `skipped_note`), `plan`, `approvals`, `evidences`, `quality_gate` (determinístico), `analysis` (complementar) e `steps`.
+- **Validações reais e testes manuais (15/12/2026):**
+  - `RUN-f803a2619470`: PASS (1/1 obrigatória, `EV-68997189acef`, `citations_complete: true`, sem alteração no repo).
+  - Ajustes após testes manuais (`RUN-6a14ef01d095`, `RUN-58001b48b636`, `RUN-42a948fcf11e`, `RUN-73ebe09f45dc`): limite da análise de contexto elevado de 600 → 1.200 tokens; adição de `skipped_breakdown`/`skipped_note`; recomendação de `OLLAMA_TIMEOUT_SECONDS=600` em CPU.
+
+---
+
+## 7. Fase 5 — Test Designer (`Concluída`)
+
+- **Objetivo:** analisar arquivos Python autorizados via AST e propor casos estruturados (positivos, negativos e de borda) com rastreabilidade até a unidade de código.
+- **Fora do escopo:** escrever/executar testes; linguagens além de Python (contadas em `unsupported_files`); requisitos vindos de texto livre.
+- **Fluxo:**
+  1. Extração AST (`app/test_design/units.py`): endpoints (com prefixos completos de `APIRouter`/`include_router` após `1965081`), funções públicas e métodos públicos; trecho redigido até 1.500 bytes; referência a testes existentes (apenas em `tests/`, após renomear `case_designs.py`/`case_designer.py` e configurar `testpaths = tests`); prioridade `endpoints > funções > métodos` (sem teste primeiro).
+  2. Geração em dois modos:
+     - `batch` (padrão): lotes de até 3 unidades / ~3.000 bytes, até 2.000 tokens de resposta; se JSON vier truncado, aproveita casos completos (`batch_warnings`, status `partial`).
+     - `per_type`: 1 chamada por unidade e tipo (`positivo`, `negativo`, `borda`), até 1.200 tokens, exigindo `minItems: 1` no JSON Schema (`max_cases_per_type` 1–4, padrão 2); registro em `generation_calls`.
+  3. Validação determinística (`app/test_design/service.py`): descarta `unit_id` desconhecido, tipo inválido, título/resultado vazio, sem passos, duplicados e excesso por unidade.
+  4. Numeração `TC-001…`, cobertura por unidade, lacunas (`gaps`), gravação em `test_designs` e exportação JSON/Markdown.
+- **Contrato do caso (`TC-…`):** `id`, `unit_id`, `title`, `type` (`positivo`/`negativo`/`borda` ou `seguranca` na Fase 7b), `priority` (`alta`/`media`/`baixa`), `preconditions`, `steps`, `test_data`, `expected_result`, `status` (sempre `proposto, não executado`), `trace` (`file`, `symbol`, `route`, `line_start`, `line_end`). `source_note` explicita que comportamentos são inferidos do código.
+- **Status do desenho:** `completed`, `partial`, `failed` ou `extracted` (`generate: false`).
+- **Validações reais (15/12/2026) em `app/core/metrics.py`:**
+  - `TD-6ea45eeceb95` (`batch`, ~1 min 48 s): 4 casos válidos, 0 rejeitados, sem negativos (lacunas visíveis).
+  - `TD-98acc97ddde6` → correção do limite para 2.000 tokens, aproveitamento parcial e renomeação dos módulos `test_*` → repetição `TD-e572a1f2d5bd` (~1 min 5 s, 4 casos válidos).
+  - `per_type`: com lista vazia permitida gerou só 3 positivos (~1 min 50 s); com `minItems: 1` gerou 16 casos sem lacunas (~4 min), porém com qualidade mista (parte inventada → revisão humana obrigatória).
+
+---
+
+## 8. Fase 6 — Automation Engineer (`Concluída`)
+
+- **Objetivo:** converter casos `TC-…` escolhidos por um humano em testes automatizados **Pytest** ou **Playwright (endpoints)**, entregues como **diff aplicável com `git apply`**, sem escrever nem executar nada.
+- **Fluxo:** casos escolhidos → 1 chamada por caso (`TestGenerator`/`AutomationEngineer`, JSON Schema `imports` + `test_code`) com contexto (trecho da unidade, import do módulo, app FastAPI e rotas com prefixos, `__init__` da classe, trecho de `conftest.py` e de um teste existente, regras/modelo do framework) → validação estática AST → montagem de `tests/generated/test_ap_<id>.py` (+ `__init__.py` se `tests/` for pacote) → diff unificado → SQLite (`automation_proposals`).
+- **Validação estática (`app/automation/codegen.py`):**
+
+  | Regra | Efeito |
+  |---|---|
+  | Exatamente uma função de teste e nada mais no corpo | Rejeita |
+  | `async def` | Rejeita |
+  | Ao menos uma verificação (`assert`, `pytest.raises`, `expect`) | Rejeita |
+  | Imports permitidos: stdlib, `pytest`, `playwright`, `httpx`, `fastapi`, `starlette`, `pydantic`, pacotes do projeto e dependências declaradas (`requirements*.txt`, `pyproject.toml`) | Outros rejeitados |
+  | Módulos proibidos: `subprocess`, `socket`, `ctypes`, `multiprocessing`, `shutil`, `pty`, `requests`, `urllib` | Rejeita |
+  | Chamadas proibidas: `eval`, `exec`, `compile`, `__import__`, `os.system`, `os.popen`, `os.remove` etc. | Rejeita |
+  | Playwright: fixture `playwright` e uso da constante `BASE_URL` | Rejeita se ausente |
+  | Nomes não definidos nem importados | Rejeita (completa imports óbvios: `pytest`, stdlib, símbolo testado; normaliza nome nu de módulo) |
+  | Import do próprio projeto inexistente | Rejeita se usado; remove se sem uso |
+  | Fixtures fora das padrão (`tmp_path`, `monkeypatch`, `capsys`, `caplog`) | Aviso |
+  | `TestClient` sem `with` (lifespan não roda) | Aviso |
+
+  Cada teste recebe nome `test_tc_<n>` e docstring de rastreabilidade. Rejeições guardam motivo e `raw_excerpt`. Falha inesperada na validação rejeita apenas aquele caso (`1965081`). Na Fase 8, `POST /automation-proposals` passou a retornar `review_warnings` para casos rejeitados na revisão mais recente do desenho.
+- **Validações reais:**
+  - **Pytest (cópia do `qa_orchestrator`, 15/12/2026):** `AP-3d8d740ae582` (2/4 passam; construtor inventado) → com `__init__` no prompt `AP-efd8798b4530` (**3/4 passam**; TC-006 falha por supor tempo fixo).
+  - **Playwright (15/12/2026):** com modelo de código no prompt (`AP-f725dca83c0f`), teste síncrono com `BASE_URL` válido (não executado por falta de Playwright).
+  - **Aplicação real pelo usuário (15/12/2026):** `AP-b7032ef059c7` (TC-005, TC-008, TC-015) aplicada com `git apply` em `tests/generated/test_ap_b7032ef059c7.py` (**3 passed**).
+  - **Demonstração em repositório externo (`eclipsee_backend`, FastAPI + SQLModel, 15–16/12/2026, commit `1965081`):** desenho `TD-9813e8bef1c7` (19 casos); 18 não-borda enviados em 4 rodadas iterativas (9 → 13 → 15 → 14+4 aceitos), resultando em **7/18 corretos** na revisão manual. Achado real: em `import_dictionary`, `decode("latin-1")` nunca falha, tornando o erro 400 inalcançável.
+
+---
+
+## 9. Fase 7 — Bug Investigator e Security Tester (7b)
+
+### 9.1 Fase 7a — Bug Investigator (`Concluída`, commit `6c4f2a0`)
+
+- **Objetivo:** investigar falha relatada pelo QA (sem executar nada) e propor hipóteses de causa raiz fundamentadas no código e no `git log` (somente leitura).
+- **Fluxo:** relato (`description`, `test_output`, `logs` — ao menos um) → limpeza (remove cores ANSI, redige segredos, preserva o **fim** de saída e log) → localização (traceback Python último quadro primeiro → `caminho:linha` → funções/classes/rotas citadas; rota exata vence parametrizada; caminhos de container resolvidos pelo sufixo; ignora bibliotecas/sensíveis) → até 5 trechos numerados / 4,5 KB (função inteira ou a partir da definição) → `git log` seguro (até 10 commits, sem autor) → `BugInvestigator` (7 seções) → checagem determinística de citações → SQLite (`bug_investigations`, ID `BI-…`).
+- **Checagem de citações (`citation_check`):** valida `[código: arquivo:linha]` contra os trechos entregues e `[commit: hash]` contra os commits coletados; verifica seções ausentes e se hipóteses citam código. Relatório Markdown exibe aviso se houver citação inválida.
+- **Validação real (`eclipsee_backend`, 16/12/2026):** bug real do `decode("latin-1")` em `POST /api/dictionaries/import`.
+  - Rodada 1 (`BI-2d6cdb78fdb3`, 7 min 47 s): rota parametrizada casou errado e trecho foi cortado antes do `decode`.
+  - Rodada 2 (`BI-1cd3606b1641`, 4 min 29 s), após correção: localizou `import_dictionary` (linhas 175–204) e linhas 184–189; 4 citações válidas, 7 seções. Limite observado: modelo 4B não deduziu que `latin-1` nunca falha, mas apontou o local exato para confirmação humana.
+
+### 9.2 Fase 7b — Security Tester (`Concluída`, commits `d90223f`, `cbbe493`)
+
+- **Princípio:** **regras encontram, IA explica** (o modelo faz apenas triagem dos achados, sem procurar vulnerabilidades novas e sem alterar severidade nem veredito).
+- **Fora do escopo:** configuração (`DEBUG`, `.env` versionado), CVEs em rede, frameworks além de FastAPI nas regras de rota/auth, rastreamento de SQL em variáveis intermediárias.
+- **Regras determinísticas (`app/security/rules.py` — 15 regras):**
+
+  | Regra | Severidade | Detecção |
+  |---|---|---|
+  | `code-injection` | crítica | `eval`/`exec` com argumento não constante |
+  | `command-injection` | crítica (média se constante) | `subprocess.*(shell=True)`, `os.system`/`os.popen` |
+  | `sql-injection` | alta | `execute`/`executemany`/`executescript`/`raw`/`text()` com f-string, `%`, `+` ou `.format()` |
+  | `unsafe-deserialization` | alta | `pickle`/`marshal`/`dill`/`shelve`, `yaml.load` sem SafeLoader |
+  | `jwt-verification-disabled` | alta | `jwt.decode` com `verify_signature: False` |
+  | `hardcoded-secret` | alta | nome sensível com texto fixo, formato conhecido de token ou URL com credencial |
+  | `path-traversal` | alta | `open`/`FileResponse`/`send_file`/`os.remove`… em rota com parâmetro da rota no caminho |
+  | `route-without-auth` | alta (escrita) / média (leitura) | rota sem `Depends`/`Security` de autenticação quando o projeto autentica outras rotas |
+  | `no-authentication` | média | nenhuma rota autenticada no projeto (achado único) |
+  | `cors-wildcard` | alta (com `allow_credentials`) / média | `CORSMiddleware` com `allow_origins=["*"]` |
+  | `upload-without-size-limit` | média | `UploadFile` sem checagem de tamanho nem 413 na rota |
+  | `tls-verification-disabled` | média | `verify=False` |
+  | `insecure-temp-file` | média | `tempfile.mktemp` |
+  | `weak-hash` | baixa | `hashlib.md5`/`sha1` sem `usedforsecurity=False` |
+  | `unpinned-dependency` | baixa | dependência sem `==` (por arquivo; `pyproject.toml` com lockfile não conta) |
+
+  Rotas públicas por natureza (`health`, `docs`, `login`, `token`, `register`, `status`…) são isentas; autenticação é detectada no parâmetro, decorador, `APIRouter`, `FastAPI` ou `include_router`.
+- **Triagem pelo modelo:** lotes de 2 achados (1.200 tokens, ajustado após lote truncado na rodada 1) com nova tentativa achado a achado em caso de truncamento; trecho numerado ±8 linhas; achados sem trecho (`unpinned-dependency`, `no-authentication`) usam recomendação determinística. Classificação: `provável`, `possível falso positivo` ou `incerto`. Máximo de 30 achados (padrão 9).
+- **Casos de teste de segurança (modelos fixos, salvos em `TD-…` com `source: "security-tester"`):**
+  - `sql-injection` → `' OR '1'='1` (sem 500 / registros extras);
+  - `path-traversal` → `../../../../etc/passwd` (400/404, sem conteúdo);
+  - `route-without-auth` → sem credenciais (401/403);
+  - `upload-without-size-limit` → 11 MB em memória (413/400);
+  - `cors-wildcard` → `Origin` não autorizada (sem `Access-Control-Allow-Origin`).
+  *(Regras fora de rota não geram caso.)*  
+  *(Correção `cbbe493`: adicionado campo `status` ausente em desenhos de segurança para exportação correta.)*
+- **Integração com Quality Gate (`qg-2`):** `POST /qa-runs` aceita `security_scan_id` (mesmo repositório; lido na hora da avaliação). Crítico aberto → `FAIL` (`security_critical`); alto aberto → `INCONCLUSIVE` (`security_review`). Descarte humano via `POST /security-scans/{id}/findings/{fid}/dismiss` com `X-Approval-Token` e motivo (auditado como `security_finding_dismissed`).
+- **Validação real (`eclipsee_backend`, 18/12/2026):** 27 arquivos, 26 rotas → 8 achados (4 altos, 2 médios, 2 baixos). Rodada 1 (lotes de 3, 900 tokens, 6,8 min): 1 lote cortado. Rodada 2 (lotes de 2, 1.200 tokens + retry, 7,5 min): **8/8 triados**. Cadeia até teste validada para `upload-without-size-limit` (`test_tc_001` esperando 413). Corrigida atribuição anotada em `redact_secrets` e explicado marcador `<REDACTED_SECRET>` no prompt após falso negativo no `SF-004`.
+
+---
+
+## 10. Fase 8 — QA Reviewer (`Concluída`)
+
+- **Objetivo:** fornecer segunda opinião sob demanda (`POST /reviews`) sobre artefatos gerados (`AP-`, `TD-`, `BI-`, `SS-`), sem executar nada e sem alterar os originais (correções saem em novo diff ou nova versão).
+- **Regra central:** regras determinísticas decidem o veredito (`aprovado` / `ajustar` / `rejeitar`); o modelo apenas compara/explica e só eleva `aprovado → ajustar`. Correções são geradas **apenas** quando as regras apontam problema e aceitas somente se reduzirem os problemas pelas regras.
+
+### 10.1 Etapa 1 — Testes gerados (`AP-…`, commit `7657e20`)
+
+Regras em `app/review/generated_tests.py` (com `TestGenerator` extraído para compartilhamento com o Automation Engineer; diff das correções em `GET /reviews/{id}/diff`, arquivo `tests/generated/test_rv_….py`):
+
+| Regra | Severidade | O que detecta |
+|---|---|---|
+| `no-assertion` | rejeitar | teste sem `assert`/`pytest.raises` |
+| `weak-assertion` | ajustar | apenas `assert obj`, `is not None`, `isinstance` |
+| `status-mismatch` | rejeitar | status verificado incompatível com o caso |
+| `status-not-checked` | ajustar | caso de rota com status esperado, teste não verifica |
+| `route-not-called` / `route-mismatch` | rejeitar | não chama método + caminho (com prefixos) da rota |
+| `declared-status-mismatch` | rejeitar | espera 2xx diferente do `status_code` declarado na rota (qualquer chamada, inclusive setup) |
+| `async-client-in-sync-with` | rejeitar | `httpx.AsyncClient` em `with` síncrono |
+| `wrong-framework-client` | rejeitar | `app.test_client()` (Flask) |
+| `missing-precondition` | ajustar | sucesso em rota com `{id}` sem criar recurso; 409 sem criar primeiro registro |
+| `test-data-missing` | ajustar | dado entre aspas do caso ausente no teste |
+| `exception-not-checked` | ajustar | caso espera `XError`, teste sem `pytest.raises` |
+| `swallowed-exception` / `sleep` | ajustar | `try/except` sem relançar; espera fixa |
+| `generation-warning` | ajustar | avisos da geração (ex.: `TestClient` sem `with`) |
+
+**Validação (`AP-66280bff1023`, 9 testes, `eclipsee_backend`):** só regras pegaram todos os erros reais sem falso alarme nos aprovados; rodada 1 (26,8 min, 5 correções, 1 boa) → ajustes (sem correção sem regra; "aderente" como normal; `declared-status-mismatch`) → rodada 2 (10,8 min, 1 aprovado, 2 correções).
+
+### 10.2 Etapa 2 — Casos de teste (`TD-…`, commit `ca4bd51`)
+
+Regras em `app/review/cases.py` (código até 3.000 caracteres enviado ao modelo; saída em novo desenho `TD-…` com `source: "qa-reviewer"`, `reviewed_from`, `review_id`; Automation Engineer emite `review_warnings` ao automatizar caso rejeitado):
+
+| Regra | Severidade | O que detecta |
+|---|---|---|
+| `contradicts-code` | rejeitar / ajustar | status fora dos possíveis (`HTTPException`/`HTTP_xxx`, `status_code`, 422 se há parâmetros, 401/403 se há auth) ou exceção não levantada/tratada (implícitas aceitas). Isento para `seguranca`. |
+| `missing-precondition` | ajustar | sucesso em `{id}` sem criação; conflito sem 1º registro; conflito em PUT/PATCH sem **dois** registros |
+| `unverifiable-expected` | ajustar | "com sucesso", "corretamente", "como esperado" sem critério concreto |
+
+Status no texto: restritos a 200–599, ignorando números de ID (`id 123`, `#404`).  
+**Validação (`TD-9813e8bef1c7`, 19 casos, 14,1 min):** regras pegaram pré-condições de TC-002/005/007/008 e texto vago de TC-005/008; reescritas boas para TC-002/005/008; criada regra dos 2 registros a partir da reescrita falha de TC-007.
+
+### 10.3 Etapa 3 — Relatórios (`BI-…` e `SS-…`, commits `372a2cc`, `2c36173`)
+
+Regras em `app/review/reports.py` (nova versão `BI-…` ou `SS-…`; achados de segurança **nunca** são removidos):
+
+**Investigações (`BI-…`):** `citation-invalid` (rejeitar), `citation-out-of-context` (rejeitar), `citation-mismatch` (ajustar), `fact-without-evidence` (ajustar/rejeitar), `hypothesis-without-evidence` (ajustar), `invented-name` (ajustar). Modelo aponta `contradicao`, `correcao_inventada` ou `sem_base` com trecho exato.
+
+**Análises de segurança (`SS-…`):** `secret-leak` (rejeitar; redação automática sem modelo), `invented-fix` (ajustar; valida símbolos/parâmetros no projeto, virtualenv e stdlib segura, versões fixadas e parâmetro de driver `%s`/`?`/`:nome`/`$1` como identificador SQL — ex.: `CREATE DATABASE %s`). Segunda opinião só eleva quando achado em dúvida/descartado parece real.
+
+**Ajustes pós-validação (`2c36173`):**
+1. **Segredos:** rodada 1 vazou segredos porque o código ia sem redação; corrigido com redação na entrada (código **e** achado/triagem), limpeza na saída e marcador descritivo `<SEGREDO_REAL_OCULTO: senha em URL>`.
+2. **Contexto da segunda opinião:** envia a função inteira que contém a linha (sem corte de 1.500 caracteres que escondia a linha).
+3. **Prova obrigatória:** `contradicao`/`correcao_inventada` (investigações) e `"é real"` (segurança) só contam com arquivo, linha e trecho literal conferidos no código; sem prova são descartados e contabilizados.
+
+---
+
+## 11. Referência de API, Configuração e Operação Local
+
+### 11.1 Inicialização local
+
+```bash
+cd ~/qa_orchestrator
+source .venv/bin/activate
+pip install -r requirements.txt     # ou requirements.lock
+cp .env.example .env                # ajuste REPOSITORY_ALLOWED_ROOTS e APPROVAL_TOKEN
+ollama pull qwen3:4b-instruct
+python -m app.main                  # usa API_HOST e API_PORT do .env (padrão 127.0.0.1:8000)
+# ou em desenvolvimento:
+uvicorn app.main:app --host 127.0.0.1 --port 8002 --reload
+pytest -q                           # suíte offline (227 testes)
+```
+
+> **Observação sobre portas:** a porta `8000` estava ocupada por outra aplicação durante validações locais; por isso os exemplos operacionais usam `8002` (padrão de `API_PORT` continua `8000`).
+
+### 11.2 Variáveis de ambiente (`app/core/config.py` e `.env.example`)
+
+| Variável | Padrão em `config.py` | Observação |
+|---|---|---|
+| `APP_NAME` / `APP_VERSION` | `QA Agent Ecosystem` / `0.1.0` | Metadados da API |
+| `OLLAMA_BASE_URL` | `http://127.0.0.1:11434` | Endereço local do Ollama |
+| `OLLAMA_MODEL` | `qwen3:4b-instruct` | Modelo padrão |
+| `OLLAMA_TIMEOUT_SECONDS` | `240.0` (`.env.example`: `600`) | Recomendado `600` em CPU |
+| `OLLAMA_HEALTH_TIMEOUT_SECONDS` | `5.0` | Timeout de `/api/tags` |
+| `OLLAMA_THINK` | `false` | Desativa raciocínio exposto |
+| `OLLAMA_MAX_OUTPUT_TOKENS` | `1200` | Limite padrão de saída |
+| `API_HOST` / `API_PORT` | `127.0.0.1` / `8000` | Aplicados por `python -m app.main` |
+| `REPOSITORY_ALLOWED_ROOTS` | `""` (negado por padrão) | Raízes separadas por `:` |
+| `AUDIT_DB_PATH` | `data/qa_orchestrator.db` | Banco SQLite |
+| `APPROVAL_TOKEN` | `""` (desabilitado / `503`) | Exigido em `X-Approval-Token` |
+| `APPROVAL_TTL_SECONDS` | `900` | Validade de uma aprovação |
+| `EXECUTION_TIMEOUT_SECONDS` | `300.0` | Timeout de parede da execução |
+| `EXECUTION_MAX_OUTPUT_BYTES` | `64000` | Limite por fluxo (stdout/stderr) |
+| `EXECUTION_MAX_MEMORY_MB` | `1024` | `RLIMIT_AS` |
+| `EXECUTION_MAX_CPU_SECONDS` | `300` | `RLIMIT_CPU` |
+| `EXECUTION_MAX_FILE_SIZE_MB` | `50` | `RLIMIT_FSIZE` |
+| `EXECUTION_MAX_CONCURRENCY` | `1` | Excedente retorna `429` |
+
+### 11.3 Mapa completo de endpoints (42 rotas)
+
+| Área | Método e caminho | Notas / códigos principais |
+|---|---|---|
+| Sistema | `GET /`, `GET /health`, `GET /metrics` | Swagger em `/docs` |
+| QA Analyst | `POST /agents/qa-analyst/run` | `structured_analysis`, `request_id`, `X-Request-ID` |
+| Repositórios | `POST /repositories/inspect`, `POST /repositories/analyze` | `400` leitura, `403` allowlist, `503` Ollama, `502` modelo |
+| Execuções | `GET /executions/policy` | Comandos e limites |
+| Execuções | `POST /executions/requests`, `GET /executions/requests`, `GET /executions/requests/{id}` | `400` ferramenta ausente, `403` política/allowlist |
+| Execuções | `POST /executions/requests/{id}/approve`, `.../reject`, `.../run` | `approve`/`reject`: `X-Approval-Token` (`403`/`503`); `run`: `409`/`429` |
+| Evidências | `GET /evidences/{id}`, `POST /executions/analyze` | `EV-…` + `execution_facts` + citações |
+| Sessões QA | `POST /qa-runs`, `GET /qa-runs`, `GET /qa-runs/{id}`, `POST /qa-runs/{id}/advance`, `GET /qa-runs/{id}/report` | Aceita `security_scan_id`, `verifications`, `include_*_analysis` |
+| Test Designer | `POST /test-designs`, `GET /test-designs`, `GET /test-designs/{id}`, `GET /test-designs/{id}/export?format=markdown\|json` | `generate: false`, `paths`, `max_units`, `mode: "batch"\|"per_type"` |
+| Automação | `POST /automation-proposals`, `GET /automation-proposals`, `GET /automation-proposals/{id}`, `GET /automation-proposals/{id}/diff` | `framework: "pytest"\|"playwright"`, `base_url`, `review_warnings` |
+| Investigação | `POST /bug-investigations`, `GET /bug-investigations`, `GET /bug-investigations/{id}`, `GET /bug-investigations/{id}/report` | `422` sem campo de relato; `BI-…` |
+| Segurança | `POST /security-scans`, `GET /security-scans`, `GET /security-scans/{id}`, `GET /security-scans/{id}/report`, `POST /security-scans/{id}/findings/{fid}/dismiss` | `triage`, `max_triage`, `generate_cases`; `dismiss` exige token |
+| Revisão | `POST /reviews`, `GET /reviews`, `GET /reviews/{id}`, `GET /reviews/{id}/report`, `GET /reviews/{id}/diff` | `target_id` (`AP-`/`TD-`/`BI-`/`SS-`), `use_model`, `suggest_fixes` |
+
+### 11.4 Exemplos rápidos de uso (`curl`)
+
+```bash
+# QA Analyst
+curl -X POST http://127.0.0.1:8002/agents/qa-analyst/run -H "Content-Type: application/json" \
+  -d '{"project_name":"Sistema","objective":"Riscos","project_context":"Login e cadastro."}'
+
+# Inspeção e análise de repositório
+curl -X POST http://127.0.0.1:8002/repositories/analyze -H "Content-Type: application/json" \
+  -d '{"repository_path":"/home/esquilage/qa_orchestrator","project_name":"QA","objective":"Riscos","include_content":true}'
+
+# Sessão de QA (com security_scan_id opcional) e aprovação humana
+curl -X POST http://127.0.0.1:8002/qa-runs -H "Content-Type: application/json" \
+  -d '{"repository_path":"/home/esquilage/qa_orchestrator","project_name":"QA","objective":"Avaliar","requested_by":"voce"}'
+curl -X POST http://127.0.0.1:8002/executions/requests/EXR-…/approve \
+  -H "X-Approval-Token: $APPROVAL_TOKEN" -H "Content-Type: application/json" -d '{"decided_by":"voce"}'
+curl -X POST http://127.0.0.1:8002/qa-runs/RUN-…/advance
+curl http://127.0.0.1:8002/qa-runs/RUN-…/report
+
+# Test Designer e Automation Engineer -> diff
+curl -X POST http://127.0.0.1:8002/test-designs -H "Content-Type: application/json" \
+  -d '{"repository_path":"/home/esquilage/qa_orchestrator","requested_by":"voce","paths":["app/core/metrics.py"],"max_units":3,"mode":"per_type"}'
+curl -X POST http://127.0.0.1:8002/automation-proposals -H "Content-Type: application/json" \
+  -d '{"design_id":"TD-…","case_ids":["TC-005"],"requested_by":"voce"}'
+curl -s http://127.0.0.1:8002/automation-proposals/AP-…/diff > /tmp/proposta.diff
+git apply --check /tmp/proposta.diff && git apply /tmp/proposta.diff
+
+# Bug Investigator, Security Tester e QA Reviewer
+curl -X POST http://127.0.0.1:8002/bug-investigations -H "Content-Type: application/json" \
+  -d '{"repository_path":"/caminho/do/repo","requested_by":"voce","description":"POST /api/x retorna 500"}'
+curl -X POST http://127.0.0.1:8002/security-scans -H "Content-Type: application/json" \
+  -d '{"repository_path":"/caminho/do/repo","requested_by":"voce","triage":false}'
+curl -X POST http://127.0.0.1:8002/reviews -H "Content-Type: application/json" \
+  -d '{"target_id":"AP-…","requested_by":"voce"}'
+```
+
+---
+
+## 12. Histórico de Commits, Evolução e Reconciliação
+
+### 12.1 Histórico completo de commits do Git
+
+| # | Hash | Data/hora (`-0300`) | Autor | Resumo | Volume |
+|---|---|---|---|---|---|
+| 1 | `0de90e4` | `2026-12-15 20:04:27` | Lucas | **Versão inicial do QA Agent Ecosystem (fases 1 a 6)**: API FastAPI, `QAAnalyst`, `RepositoryInspector`, execução controlada com aprovação e SQLite, orquestrador/Quality Gate (`qg-1`), `TestDesigner`, `AutomationEngineer`, docs `01`–`12`, `qa-agent-ecosystem-context.md` e 123 testes (incluindo `test_ap_b7032ef059c7.py`). | 72 arqs, +10.057 |
+| 2 | `1965081` | `2026-12-16 09:58:28` | Lucas | **Ajustes da demonstração com repositório externo**: conteúdo padrão 18 KB em `/repositories/analyze`; prefixos `APIRouter`/`include_router`; deps declaradas, conferência de imports do projeto, nomes indefinidos, imports óbvios, padrão de testes no prompt e `with TestClient(app)`; falha de validação isola o caso; decisão de não executar testes do projeto. *(142 testes)* | 11 arqs, +828 / -13 |
+| 3 | `6c4f2a0` | `2026-12-16 10:45:33` | Lucas | **Fase 7: Bug Investigator**: `/bug-investigations`, localização (traceback/caminho:linha/símbolo/rota), `git log` protegido, relatório em 7 seções, checagem de citações e `docs/13-fase-7.md`. *(156 testes)* | 15 arqs, +1.151 / -5 |
+| 4 | `d90223f` | `2026-12-18 18:14:29` | Lucas | **Fase 7b: Security Tester**: regras AST/rotas/CORS/upload/deps, triagem local, casos fixos em `TD-…`, Quality Gate `qg-2` com descarte humano, correção de redação em atribuições anotadas e `docs/14-fase-7b.md`. *(172 testes)* | 23 arqs, +2.193 / -18 |
+| 5 | `b90189b` | `2026-12-18 18:14:34` | Lucas | **README: contagem de testes atualizada**. | 1 arq, +1 / -1 |
+| 6 | `cbbe493` | `2026-12-18 18:25:52` | Lucas | **Corrige exportação de desenhos de segurança (campo `status` ausente)** em `app/security/service.py`, `app/test_design/export.py` e `tests/test_security_scans.py`. | 3 arqs, +9 / -2 |
+| 7 | `7657e20` | `2026-12-18 20:55:42` | Lucas | **Fase 8, etapa 1: QA Reviewer de testes gerados**: `/reviews` para `AP-…`, regras determinísticas (incl. `declared-status-mismatch`), extração de `TestGenerator`, correção aceita só se reduzir problemas e `docs/15-fase-8.md`. *(193 testes)* | 17 arqs, +1.415 / -27 |
+| 8 | `ca4bd51` | `2026-12-18 21:29:18` | Lucas | **Fase 8, etapa 2: QA Reviewer de casos de teste**: revisão de `TD-…`, `contradicts-code`, `missing-precondition` (incl. 2 registros em conflito de atualização), `unverifiable-expected`, novo `TD-…` e `review_warnings` no Automation Engineer; status restrito a 200–599 sem IDs. *(205 testes)* | 12 arqs, +628 / -20 |
+| 9 | `372a2cc` | `2026-12-18 22:29:23` | Lucas | **Fase 8, etapa 3: QA Reviewer de relatórios (BI e SS)**: checagem de citações/evidências/nomes, `secret-leak` com redação automática, `invented-fix` (projeto/venv/stdlib), segunda opinião sobre triagem, redação na entrada e limpeza na saída. *(219 testes)* | 10 arqs, +1.202 / -15 |
+| 10 | `2c36173` | `2026-12-18 22:55:00` | Lucas | **QA Reviewer: provas obrigatórias, regra de identificador SQL e contexto do modelo**: `invented-fix` para parâmetro de driver em identificador SQL, marcador descritivo de segredo, função inteira sem corte na segunda opinião, prova literal obrigatória e achado sempre redigido. *(227 testes)* | 7 arqs, +226 / -19 |
+
+### 12.2 Marcos cronológicos pré-commit inicial (conforme `docs/08-changelog.md`)
+
+Como as Fases 1 a 6 entraram juntas no commit `0de90e4` (`2026-12-15`), o detalhamento interno de sua evolução está preservado em `08-changelog.md` (todos datados em `2026-12-15`):
+- **Fase 1 (6 testes):** API FastAPI, cliente Ollama, `QAAnalyst`, `qwen3:4b-instruct`, `/no_think`, Pydantic estruturado, auditoria, `/metrics`, `requirements.lock`.
+- **Fase 2 (8 → 11 → 14 testes):** `RepositoryInspector`, allowlist, exclusão/redação, metadados Git sem subprocessos, `/repositories/analyze`, lotes com consolidação (1.200 tokens padrão / blocos de 800).
+- **Revisão documental e hardening (30 testes):** redação ampliada (prefixos, JSON/YAML, URLs, PEM, tokens), novos arquivos sensíveis, `400`/`503` em `/repositories/analyze`, `API_HOST`/`API_PORT` via `python -m app.main`.
+- **Fase 3 (58 testes):** política de comandos, `AuditStore` SQLite, `ApprovalService` com `APPROVAL_TOKEN`, `CommandExecutor`, `evidences`, `/executions/analyze` com `execution_facts`.
+- **Fase 4 (82 → 83 testes):** `QARunStore`, `VerificationPlanner`, `QualityGateEvaluator` (`qg-1`), `QAOrchestrator`, `/qa-runs`, limite de contexto 600 → 1.200 tokens e `skipped_breakdown`.
+- **Fase 5 (96 → 99 → 102 testes):** extração AST, JSON Schema, renomeação `case_designs.py`/`case_designer.py`, `testpaths = tests`, limite 2.000 tokens, aproveitamento parcial e modo `per_type`.
+- **Fase 6 (122 → 123 testes):** `AutomationEngineer`, validação AST, diff `git apply`, `__init__` da classe, modelo Playwright, aplicação `AP-b7032ef059c7` e remoção da regra específica de login no `QAAnalyst`.
+
+### 12.3 Reconciliação e divergências encontradas (registro da compilação de 19/12/2026)
+
+Ao cruzar os 16 arquivos de `docs/` com o histórico Git e o código atual, foram identificadas e reconciliadas neste documento as seguintes divergências:
+
+1. **`docs/01-estado-atual.md` desatualizado:** registra apenas até a **Fase 6** e **123 testes**, sem listar Bug Investigator (7a), Security Tester (7b), QA Reviewer (8) nem `qg-2`. → *Reconciliado com Fases 1–8 e 227 testes.*
+2. **`docs/02-arquitetura.md` incompleto:** inclui `app/investigation/` (Fase 7a), mas não lista `app/security/` (Fase 7b), `app/review/` (Fase 8), `app/api/security_scans.py`, `app/api/reviews.py` nem `SecurityScanStore`/`ReviewStore`. → *Reconciliado na Seção 2.*
+3. **`docs/05-governanca-e-seguranca.md` parcialmente defasado:** ainda descrevia algumas regras (como privilege/envio de código/citações) referenciando apenas `QAAnalyst` e Fase 5, sem mencionar descarte por token da Fase 7b, correção de atribuições anotadas, `git log` endurecido da Fase 7a nem a redação/limpeza de segunda camada da Fase 8. → *Reconciliado na Seção 3.*
+4. **Datas dos commits vs. textos de `08-changelog.md` e `15-fase-8.md`:** os commits `ca4bd51`, `372a2cc` e `2c36173` têm horário local `2026-12-18` (21:29, 22:29 e 22:55 `-0300`, equivalentes à madrugada de `2026-12-19` em UTC), enquanto o changelog/doc registram `2026-12-19`. O mesmo ocorre com `1965081` (`2026-12-16 09:58 -0300` vs. entrada `2026-12-15` no changelog). → *Ambas as referências preservadas com timestamps reais do Git.*
+5. **Commit `cbbe493` ausente nos `.md` individuais:** a correção do campo `status` na exportação de desenhos de segurança não constava em `docs/08-changelog.md` nem em `docs/14-fase-7b.md`. → *Incluída nas Seções 9.2 e 12.1.*
+6. **`README.md` na raiz (fora de `docs/`):** o cabeçalho na linha 11 dizia "Fases 1 a 7 concluídas", embora a própria tabela e o roadmap já marcassem a Fase 8 como concluída. → *Atualizado para Fases 1 a 8 e links apontando para `docs/DOCUMENTACAO-COMPLETA.md` (assim como o aviso no topo de `qa-agent-ecosystem-context.md`). Os 16 arquivos `.md` anteriores de `docs/` foram removidos, permanecendo preservados no histórico Git.*
+
+### 12.4 Como manter este documento
+
+- **Nova fase ou etapa:** ganha seção própria antes da Seção 11 (ex.: Fase 9 → nova Seção 11; a referência e o histórico são renumerados). Cada seção de fase traz objetivo, fora do escopo, fluxo, regras e validações reais.
+- **Changelog:** a cada commit relevante, acrescentar uma linha na tabela da Seção 12.1 (hash, data, resumo e contagem de testes). Não reescrever linhas antigas.
+- **Estado atual:** atualizar as Seções 1.3 e 1.4, a tabela de regras (3.1) e o roteiro (4.4) no mesmo commit que muda o comportamento.
+- **Planos ainda não implementados:** ficam em arquivo próprio nesta pasta (`PLANO-*.md`); aqui entram só o resumo e as decisões. Quando o plano for implementado, o conteúdo útil migra para a seção da fase e o arquivo do plano é removido.
+- **Referências de configuração e API (Seção 11):** conferir contra `app/core/config.py` e as rotas FastAPI antes de cada atualização.

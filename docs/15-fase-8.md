@@ -201,11 +201,31 @@ confiável.
 
 Suíte: 219 testes.
 
+### Ajustes pós-validação (19/12/2026)
+
+1. O que entregamos ao modelo:
+   - regra `invented-fix` acusa parâmetro de driver (`%s`, `?`, `:nome`,
+     `$1`) no lugar de nome de banco/tabela/coluna; pega o `CREATE DATABASE %s`;
+   - marcador descritivo `<SEGREDO_REAL_OCULTO: senha em URL>` em vez de
+     `<REDACTED_SECRET>`: os segredos chamados de "exemplo" passaram a ser
+     reconhecidos como reais;
+   - a segunda opinião recebe a função que contém a linha (se for grande, a
+     parte a partir da linha), sem corte no payload; antes um corte de 1.500
+     caracteres escondia a linha do achado.
+2. Prova obrigatória: contradição e correção inventada nas investigações, e
+   "é real" na segunda opinião, só contam com arquivo, linha e trecho literal
+   conferidos no código; sem prova, descartados (e contados no relatório).
+   Não vale para casos e testes, onde as contradições costumam ser de ausência.
+3. Vazamento achado por teste: triagem que já continha o segredo ia ao
+   modelo sem redação; agora o achado vai sempre redigido.
+
+Suíte: 227 testes.
+
 ## Limites conhecidos
 
 - O modelo de 4B ainda dá falso alarme ocasional (TC-006), sem gerar correção; a segunda opinião de
   segurança é só anotação, salvo na direção perigosa.
-- Com o código redigido, o modelo às vezes trata `<REDACTED_SECRET>` como "não é segredo real".
+- A prova obrigatória elimina citações inventadas, não leituras erradas de uma linha real.
 - `declared-status-mismatch` só conhece rotas FastAPI com caminho literal.
 - Cada teste custa uma chamada (revisão) e, se houver problema de regra, outra
   (correção): ~1 min por teste em CPU.

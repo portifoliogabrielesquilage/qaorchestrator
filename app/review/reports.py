@@ -41,6 +41,15 @@ NOT_CODE = {"true", "false", "none", "null", "utf", "json", "csv", "txt", "http"
 KWARG = re.compile(r"\b([a-z_][a-z0-9_]*)\s*=(?!=)")
 CALL = re.compile(r"\b([A-Za-z_][\w.]*)\s*\(")
 VERSION = re.compile(r"\b([A-Za-z][\w.-]*)\s*(?:==|>=|<=|~=|\s+vers[aã]o\s+)\s*v?(\d+(?:\.\d+)+)")
+# Parâmetros de driver (%s, ?, :nome, $1) só substituem VALORES; nome de banco, tabela ou
+# coluna nunca. Ex.: cursor.execute("CREATE DATABASE %s", (nome,)) quebra no Postgres.
+PLACEHOLDER = r"[\"'`]?(%s|%\(\w+\)s|\?|:\w+|\$\d+)[\"'`]?"
+IDENTIFIER_PARAM = re.compile(
+    r"(?i)\b(CREATE|DROP|ALTER|TRUNCATE)\s+(DATABASE|TABLE|SCHEMA|INDEX|VIEW|USER|ROLE)\s+(IF\s+(NOT\s+)?EXISTS\s+)?"
+    + PLACEHOLDER
+    + r"|\b(FROM|INTO|UPDATE|JOIN)\s+" + PLACEHOLDER + r"(\s|[\"')]|$)"
+    + r"|\bORDER\s+BY\s+" + PLACEHOLDER
+)
 TEXT_FIELDS = ("evidence", "description", "recommendation")
 TRIAGE_FIELDS = ("explanation", "impact", "fix")
 
@@ -321,6 +330,11 @@ def invented_in_fix(
         unknown -= library
         if unknown:
             problems.append(f"nomes que não existem no projeto nem nas bibliotecas importadas: {', '.join(sorted(unknown)[:4])}")
+    if IDENTIFIER_PARAM.search(fix):
+        problems.append(
+            "parâmetro de driver no lugar de nome de banco, tabela ou coluna (o SQL só aceita parâmetro "
+            "em valores; use uma lista permitida e quoting de identificador, como psycopg2.sql.Identifier)"
+        )
     for package, version in VERSION.findall(fix):
         pinned = pins.get(package.lower().replace("_", "-"))
         if pinned and pinned != version:

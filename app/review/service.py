@@ -21,6 +21,7 @@ from app.automation.codegen import GeneratedCodeError, assemble_file, new_file_d
 from app.automation.service import TestGenerator
 from app.core.audit import AuditLog
 from app.core.ollama import OllamaError, ollama_client
+from app.investigation.collector import _enclosing_range
 from app.investigation.service import CODE_CITATION, check_citations, split_sections
 from app.repositories.inspector import RepositoryInspector
 from app.review.cases import review_case, unit_source
@@ -458,6 +459,8 @@ class ReviewService:
                     rule_issues=[f"{v['text'].strip()[:80]}: {i['message']}" for v in flagged.values() for i in v["issues"]],
                 )
                 overall, problems = parse_investigation_review(raw)
+                problems, unproven = ground_problems(problems, files, excerpts)
+                overall["unproven_discarded"] = unproven
                 unmapped = []
                 for problem in problems:
                     index = match_line(problem["quote"], lines)
@@ -626,8 +629,8 @@ class ReviewService:
             if use_model and triage:
                 try:
                     model = scrub(parse_finding_review(await qa_reviewer.review_finding(
-                        finding=finding, code=code, rule_issues=[i["message"] for i in rule_issues],
-                    ), finding), secret_literals(finding, files))
+                        finding=redact_finding(finding, files), code=code, rule_issues=[i["message"] for i in rule_issues],
+                    ), finding, files), secret_literals(finding, files))
                 except (OllamaError, ValueError) as error:
                     errors.append({"item": finding["id"], "stage": "revisão", "error": str(error)})
             verdict, source_of_verdict = combine_verdict(rule_issues, model)
@@ -735,13 +738,60 @@ class ReviewService:
         return corrected
 
 
-def numbered_lines(files: FileCache, relative: str, line: int, context: int = 8) -> str:
-    """Código em volta da linha, já redigido: o modelo nunca vê (nem repete) um segredo."""
+MAX_FUNCTION_LINES = 70
+MAX_FINDING_CODE_CHARS = 3_200  # tem de caber inteiro no payload do modelo (validação: corte escondia a linha)
+URL_SECRET = re.compile(r"(://[^:/\s@]+:)<REDACTED_SECRET>@")
+
+
+def describe_redactions(text: str) -> str:
+    """Troca o marcador genérico por um que diz que o valor EXISTE (o 4B lia
+    "<REDACTED_SECRET>" como "não há segredo real"); o valor continua oculto."""
+    text = URL_SECRET.sub(r"\1<SEGREDO_REAL_OCULTO: senha em URL>@", text)
+    return text.replace("<REDACTED_SECRET>", "<SEGREDO_REAL_OCULTO: valor literal no código>")
+
+
+def code_range(files: FileCache, relative: str, line: int, context: int = 8) -> tuple[int, int]:
+    """Função que contém a linha. Se for grande, a parte dela a partir da linha
+    (o achado costuma estar no cabeçalho e a prova no corpo); sem função, ±context."""
     lines = files.lines(relative) or []
-    start = max(1, line - context)
-    return RepositoryInspector.redact_secrets(
-        "\n".join(f"{n}: {lines[n - 1]}" for n in range(start, min(len(lines), line + context) + 1))
-    )
+    enclosing = _enclosing_range("\n".join(lines), line) if lines else None
+    if not enclosing:
+        return max(1, line - context), min(len(lines), line + context)
+    start, end = enclosing
+    if end - start >= MAX_FUNCTION_LINES:
+        start, end = max(start, line - 10), min(end, max(start, line - 10) + MAX_FUNCTION_LINES - 1)
+    # Corta pelas bordas até caber, sempre mantendo a linha do achado.
+    while sum(len(l) + 8 for l in lines[start - 1:end]) > MAX_FINDING_CODE_CHARS and end - start > 2 * context:
+        if end - line > line - start:
+            end -= 1
+        else:
+            start += 1
+    return start, end
+
+
+def numbered_lines(files: FileCache, relative: str, line: int, context: int = 8) -> str:
+    """Função inteira em volta da linha, numerada e redigida: o modelo nunca vê (nem repete) um segredo."""
+    lines = files.lines(relative) or []
+    start, end = code_range(files, relative, line, context)
+    return describe_redactions(RepositoryInspector.redact_secrets(
+        "\n".join(f"{n}: {lines[n - 1]}" for n in range(start, min(len(lines), end) + 1))
+    ))
+
+
+def _norm_code(text: str) -> str:
+    return re.sub(r"\s+", " ", text).strip().strip("`").strip()
+
+
+def quote_found(files: FileCache, relative: str, line: int, quote: str, tolerance: int = 2) -> bool:
+    """O trecho citado pelo modelo existe mesmo no código, perto da linha que ele indicou?"""
+    wanted = _norm_code(quote)
+    if len(wanted) < 4 or not relative or line < 1:
+        return False
+    lines = files.lines(relative) or []
+    window = lines[max(0, line - 1 - tolerance):line + tolerance]
+    redacted = [RepositoryInspector.redact_secrets(l) for l in window]
+    described = [describe_redactions(l) for l in redacted]  # o modelo cita o que viu
+    return any(wanted in _norm_code(l) for l in window + redacted + described) or wanted in _norm_code(" ".join(window))
 
 
 def scrub(model: dict[str, Any] | None, literals: list[str]) -> dict[str, Any] | None:
@@ -763,7 +813,7 @@ def numbered_excerpts(files: FileCache, excerpts: list[dict[str, Any]]) -> str:
         lines = files.lines(e["file"]) or []
         body = "\n".join(f"{n}: {lines[n - 1]}" for n in range(e["start"], min(e["end"], len(lines)) + 1))
         parts.append(f"# {e['file']}:{e['start']}-{e['end']}\n{body}")
-    return RepositoryInspector.redact_secrets("\n\n".join(parts))
+    return describe_redactions(RepositoryInspector.redact_secrets("\n\n".join(parts)))
 
 
 def _normalize(text: str) -> str:
@@ -794,12 +844,39 @@ def parse_investigation_review(raw: str) -> tuple[dict[str, Any], list[dict[str,
                 "quote": str(p["quote"])[:200],
                 "kind": p.get("kind") if p.get("kind") in {"contradicao", "correcao_inventada", "sem_base"} else "sem_base",
                 "explanation": RepositoryInspector.redact_secrets(str(p.get("explanation", "")).strip())[:300],
+                "code_file": str(p.get("code_file") or "").strip(),
+                "code_line": p.get("code_line") if isinstance(p.get("code_line"), int) else 0,
+                "code_quote": str(p.get("code_quote") or "")[:200],
             })
     review["issues"] = []
     return review, problems
 
 
-def parse_finding_review(raw: str, finding: dict[str, Any]) -> dict[str, Any]:
+def ground_problems(
+    problems: list[dict[str, Any]], files: FileCache, excerpts: list[dict[str, Any]]
+) -> tuple[list[dict[str, Any]], int]:
+    """Mantém contradição/correção inventada só com trecho que existe no código lido."""
+    kept, unproven = [], 0
+    for problem in problems:
+        if problem["kind"] == "sem_base":
+            kept.append(problem)
+            continue
+        candidates = [problem["code_file"]] if problem["code_file"] else []
+        candidates += [e["file"] for e in excerpts if e["file"] not in candidates]
+        line = problem["code_line"]
+        proven = any(
+            quote_found(files, f, line, problem["code_quote"])
+            and any(e["file"] == f and e["start"] - 2 <= line <= e["end"] + 2 for e in excerpts)
+            for f in candidates
+        )
+        if proven:
+            kept.append(problem)
+        else:
+            unproven += 1
+    return kept, unproven
+
+
+def parse_finding_review(raw: str, finding: dict[str, Any], files: FileCache | None = None) -> dict[str, Any]:
     review = parse_model_review(raw, field="assessment", allowed=SS_ASSESSMENT)
     data = _json(raw)
     fix_valid = data.get("fix_valid") if data.get("fix_valid") in {"sim", "nao", "incerto"} else "incerto"
@@ -808,8 +885,15 @@ def parse_finding_review(raw: str, finding: dict[str, Any]) -> dict[str, Any]:
     # Só a direção perigosa eleva o veredito: achado posto em dúvida que a segunda opinião
     # considera real. Na validação, fix_valid e "falso positivo" do 4B erraram 3 de 5 vezes.
     disagrees = doubted and review["adherence"] == "provavel"
+    proven = None
+    if disagrees and files is not None:
+        # "É real" só conta com a linha vulnerável citada literalmente.
+        line = data.get("evidence_line") if isinstance(data.get("evidence_line"), int) else 0
+        proven = quote_found(files, finding.get("file") or "", line, str(data.get("evidence_quote") or ""))
+        disagrees = proven
     return {
         "adherence": "divergente" if disagrees else "aderente",
+        "evidence_proven": proven,
         "second_opinion": review["adherence"],
         "fix_valid": fix_valid,
         "issues": review["issues"][:3],
@@ -858,6 +942,10 @@ def to_markdown(review: dict[str, Any]) -> str:
             label = m["adherence"]
             if m.get("second_opinion"):
                 label = f"segunda opinião: {m['second_opinion']}; correção válida: {m['fix_valid']}"
+                if m.get("evidence_proven") is False:
+                    label += "; sem prova no código, não elevou o veredito"
+            if m.get("unproven_discarded"):
+                label += f"; {m['unproven_discarded']} apontamento(s) sem prova descartado(s)"
             lines.append(f"- **Modelo ({label}):** {m['explanation']}")
             lines += [f"  - {text}" for text in m["issues"]]
         suggestion = item.get("suggestion")

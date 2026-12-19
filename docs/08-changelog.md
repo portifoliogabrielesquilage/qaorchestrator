@@ -252,3 +252,11 @@ Foram incluídos como critérios formais de conclusão:
 - Código enviado ao modelo é redigido e as respostas são limpas: a 1ª rodada
   real mostrou o modelo repetindo segredos.
 - Suíte: 219 testes. Fase 8 concluída.
+
+## 2026-12-19 — Fase 8: ajustes do QA Reviewer após validação
+
+- Regra para parâmetro de driver no lugar de identificador SQL.
+- Marcador descritivo de segredo e função inteira para a segunda opinião.
+- Prova obrigatória (linha + trecho literal) para contradições e para "é real".
+- Achado sempre redigido antes de ir ao modelo.
+- Suíte: 227 testes.

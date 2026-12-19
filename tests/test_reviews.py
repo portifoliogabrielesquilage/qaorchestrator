@@ -519,7 +519,11 @@ def report_model(*, system_prompt: str, user_prompt: str, max_output_tokens: int
     if "relatório de investigação de bug" in system_prompt and "Corrige UMA linha" not in system_prompt:
         assert "# pkg/items.py:7-12" in payload["codigo_lido_na_investigacao"]
         return json.dumps({"assessment": "duvidoso", "explanation": "e", "problems": [
-            {"quote": "Não há tratamento de nomes duplicados", "kind": "contradicao", "explanation": "linha 9 trata"},
+            {"quote": "Não há tratamento de nomes duplicados", "kind": "contradicao", "explanation": "linha 9 trata",
+             "code_file": "pkg/items.py", "code_line": 9, "code_quote": 'if item["name"] in ITEMS:'},
+            # inventado: o trecho não existe no código -> descartado
+            {"quote": "O 409 vem do nome repetido", "kind": "contradicao", "explanation": "x",
+             "code_file": "pkg/items.py", "code_line": 10, "code_quote": "raise ConflictError()"},
         ]})
     if "Corrige UMA linha" in system_prompt:
         if "ITEMS" in payload["linha"]:
@@ -527,7 +531,10 @@ def report_model(*, system_prompt: str, user_prompt: str, max_output_tokens: int
                                "text": "O código verifica `ITEMS` antes de salvar [código: pkg/items.py:9]"})
         return json.dumps({"action": "reescrever", "text": "- A função `persist_item` grava"})
     if "revisando a triagem" in system_prompt:
-        return json.dumps({"assessment": "provavel", "fix_valid": "sim", "issues": [], "explanation": "real"})
+        assert "<SEGREDO_REAL_OCULTO" in payload["codigo"] and "abc123segredo" not in user_prompt
+        quote = payload.get("quote_override", "API_KEY =")
+        return json.dumps({"assessment": "provavel", "fix_valid": "sim", "evidence_line": 1,
+                           "evidence_quote": quote, "issues": [], "explanation": "real"})
     raise AssertionError(system_prompt[:40])
 
 
@@ -565,6 +572,8 @@ async def test_review_investigation_creates_corrected_report(repo: Path) -> None
     assert corrected["citation_check"]["citations_valid"] is True
     assert "save_to_db" in store.get_investigation("BI-a1a1a1a1a1a1")["report"]  # original intacto
     assert "Nova linha:" in report.text and "versão corrigida: BI-" in report.text
+    overall = next(i for i in review["items"] if i.get("line") is None)
+    assert overall["model"]["unproven_discarded"] == 1
 
 
 @pytest.mark.asyncio
@@ -620,6 +629,56 @@ def test_hypothesis_about_unseen_code_and_code_sent_to_model_is_redacted(repo: P
     assert bi_rules(repo, "Hipóteses de causa raiz", "- O dicionário `ITEMS` aceita duplicados") == []
     (repo / "config.py").write_text('DB = "postgresql://u:abc123segredo@h/db"\nAPI_KEY = "abc123segredo"\n', encoding="utf-8")
     code = numbered_lines(FileCache(repo), "config.py", 1)
-    assert "abc123segredo" not in code and "<REDACTED_SECRET>" in code
+    assert "abc123segredo" not in code
+    assert "<SEGREDO_REAL_OCULTO: senha em URL>@" in code and "<SEGREDO_REAL_OCULTO: valor literal" in code
     model = {"explanation": "a chave abc123segredo é de exemplo", "issues": ["abc123segredo"], "adherence": "x"}
     assert "abc123segredo" not in json.dumps(scrub(model, ["abc123segredo"]))
+
+
+@pytest.mark.parametrize(("fix", "flagged"), [
+    ('Use `cursor.execute("CREATE DATABASE %s", (target_db,))`.', True),
+    ("Use `cur.execute('DROP TABLE IF EXISTS ?', (t,))`", True),
+    ('`text("SELECT * FROM :tabela")`', True),
+    ('Use `cursor.execute("SELECT 1 FROM pg_database WHERE datname = %s", (target_db,))`.', False),
+    ("Use `sql.SQL('CREATE DATABASE {}').format(sql.Identifier(target_db))`.", False),
+])
+def test_driver_parameter_as_sql_identifier_is_flagged(repo: Path, fix: str, flagged: bool) -> None:
+    finding = {"id": "SF-1", "rule": "sql-injection", "file": "pkg/items.py", "line": 9,
+               "triage": {"assessment": "provavel", "fix": fix}}
+    known = project_names(repo, ["main.py", "pkg/items.py"]) | {"cursor", "target_db", "cur", "sql", "SQL", "Identifier", "format", "text"}
+    messages = [i["message"] for i in review_finding(finding, FileCache(repo), known, {})]
+    assert any("parâmetro de driver" in m for m in messages) is flagged
+
+
+def test_second_opinion_without_proof_does_not_raise(repo: Path) -> None:
+    from app.review.service import parse_finding_review
+
+    (repo / "config.py").write_text('API_KEY = "abc123segredo"\n', encoding="utf-8")
+    finding = {"id": "SF-1", "rule": "hardcoded-secret", "file": "config.py", "line": 1, "status": "open",
+               "triage": {"assessment": "possivel_falso_positivo"}}
+    raw = lambda quote: json.dumps({"assessment": "provavel", "fix_valid": "sim", "evidence_line": 1,
+                                    "evidence_quote": quote, "issues": [], "explanation": "e"})
+    proven = parse_finding_review(raw('API_KEY = "<REDACTED_SECRET>"'), finding, FileCache(repo))
+    invented = parse_finding_review(raw("SECRET = load()"), finding, FileCache(repo))
+    assert (proven["adherence"], proven["evidence_proven"]) == ("divergente", True)
+    assert (invented["adherence"], invented["evidence_proven"]) == ("aderente", False)
+
+
+def test_model_sees_whole_function(repo: Path) -> None:
+    from app.review.service import numbered_lines
+
+    code = numbered_lines(FileCache(repo), "pkg/items.py", 18, context=1)
+    assert code.splitlines()[0].startswith("15: @router.get") and code.splitlines()[-1].startswith("19:")
+
+
+def test_long_function_window_keeps_finding_line_and_body(tmp_path: Path) -> None:
+    from app.review.service import MAX_FINDING_CODE_CHARS, code_range, numbered_lines, quote_found
+
+    body = "\n".join(f"    x{i} = 'linha de corpo número {i} com algum texto'" for i in range(150))
+    (tmp_path / "m.py").write_text(f"def big(file):\n{body}\n", encoding="utf-8")
+    files = FileCache(tmp_path)
+    start, end = code_range(files, "m.py", 1)
+    assert start == 1 and end > 20  # cabeçalho + corpo, não ±8
+    assert len(numbered_lines(files, "m.py", 1)) <= MAX_FINDING_CODE_CHARS + 200
+    (tmp_path / "c.py").write_text('URL = "postgresql://u:abc123segredo@h/db"\n', encoding="utf-8")
+    assert quote_found(FileCache(tmp_path), "c.py", 1, 'postgresql://u:<SEGREDO_REAL_OCULTO: senha em URL>@h/db')

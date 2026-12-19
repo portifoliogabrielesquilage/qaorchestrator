@@ -291,7 +291,8 @@ A execução controlada (Fase 3) e o orquestrador com Quality Gate (Fase 4) fora
 | 7 (a) | Bug Investigator | **Concluída** |
 | 7b | Security Tester | **Concluída** |
 | 8 | QA Reviewer (etapas 1, 2 e 3) | **Concluída** |
-| Antes da 9 | Adaptação a modelos locais de portes diferentes: interface `LLMProvider` só com Ollama, perfis por modelo, redação no envio, auditoria de provider/modelo ([plano](PLANO-MULTI-PROVIDER-LLM.md), passos 1, 2 e 5) | Planejada (próxima) |
+| Antes da 9 | Adaptação a modelos locais de portes diferentes: interface `LLMProvider` só com Ollama, perfis por modelo, redação no envio, auditoria de provider/modelo ([plano](PLANO-MULTI-PROVIDER-LLM.md), passos 1, 2 e 5) | Etapa 1 concluída (`e18c79a`); próxima: etapa 2 |
+| Antes da 9 | **Agente de análise do projeto inteiro** (linguagens, frameworks, dependências, código, documentação e testes, incluindo a auditoria da suíte existente). Ordem decidida em 19/12/2026: depois das etapas 2 e 3 da adaptação e antes da etapa 4 (calibração), que passa a incluí-lo no benchmark. O modelo faz as detecções e o sistema confere a prova: cada afirmação cita arquivo e linha, conferidos no arquivo real; o que não se confirma fica marcado como "não verificado" (não é apagado). A proporção confirmada serve de medida de qualidade por modelo | Planejada |
 | 9 | Orquestração multiagente com LangGraph | Planejada |
 | 10 | Memória semântica (ChromaDB) e integrações (GitHub, CI/CD) | Planejada |
 | — | Provedores remotos de modelo (Gemini, Anthropic, OpenAI) | Planejado, depois do escopo local ([plano](PLANO-MULTI-PROVIDER-LLM.md)) |

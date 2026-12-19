@@ -3,13 +3,13 @@
 **Versão do aplicativo:** `0.1.0`  
 **Data de consolidação:** 19/12/2026  
 **Commit de referência:** `2c36173` (`2026-12-18 22:55:00 -0300`)  
-**Status geral:** Fases 1 a 8 concluídas · **247 testes automatizados coletados** (`pytest --collect-only -q`)
+**Status geral:** Fases 1 a 8 concluídas · **257 testes automatizados coletados** (`pytest --collect-only -q`)
 
 > **Sobre este documento**  
 > Este arquivo compila e reconcilia todos os 16 documentos Markdown de `docs/` (`README.md` e `01` a `15`) com o histórico completo de commits do repositório Git (`0de90e4` → `2c36173`) e com o estado verificável do código (`app/core/config.py`, `app/storage/audit_store.py`, rotas FastAPI e suíte de testes).  
 > Planos técnicos ainda não implementados ficam em arquivos próprios nesta pasta (ex.: [`PLANO-MULTI-PROVIDER-LLM.md`](PLANO-MULTI-PROVIDER-LLM.md)); este documento registra apenas o resumo e as decisões.  
 > O arquivo `../qa-agent-ecosystem-context.md` permanece como registro histórico do planejamento inicial e é **superado** por esta documentação.  
-> Onde os documentos originais divergiam entre si (por exemplo, `01-estado-atual.md` parado na Fase 6), a versão consolidada abaixo adota o estado mais recente comprovado pelo Git e pelo código, preservando o registro histórico das divergências na [Seção 12.3](#123-reconciliação-e-divergências-encontradas).
+> Onde os documentos originais divergiam entre si (por exemplo, `01-estado-atual.md` parado na Fase 6), a versão consolidada abaixo adota o estado mais recente comprovado pelo Git e pelo código, preservando o registro histórico das divergências na [Seção 13.3](#133-reconciliação-e-divergências-encontradas-registro-da-compilação-de-19122026).
 
 **Convenção de status adotada nos documentos:** **Confirmado** · **Implementado** · **Validado** · **Planejado** · **Pendente**.
 
@@ -27,8 +27,9 @@
 8. [Fase 6 — Automation Engineer](#8-fase-6--automation-engineer)
 9. [Fase 7 — Bug Investigator e Security Tester (7b)](#9-fase-7--bug-investigator-e-security-tester-7b)
 10. [Fase 8 — QA Reviewer](#10-fase-8--qa-reviewer)
-11. [Referência de API, Configuração e Operação Local](#11-referência-de-api-configuração-e-operação-local)
-12. [Histórico de Commits, Evolução e Reconciliação](#12-histórico-de-commits-evolução-e-reconciliação)
+11. [Agente de Análise do Projeto — Project Analyst](#11-agente-de-análise-do-projeto--project-analyst-em-construção)
+12. [Referência de API, Configuração e Operação Local](#12-referência-de-api-configuração-e-operação-local)
+13. [Histórico de Commits, Evolução e Reconciliação](#13-histórico-de-commits-evolução-e-reconciliação)
 
 ---
 
@@ -61,8 +62,9 @@ Construir um ecossistema local de agentes especializados em **Quality Assurance 
 | `BugInvestigator` (localização, trechos, `git log`, citações) | `BI-…` | Implementado e validado |
 | `SecurityTester` (regras AST, triagem, casos fixos, `qg-2`) | `SS-…`, `SF-…` | Implementado e validado |
 | `QAReviewer` (revisão de `AP-`, `TD-`, `BI-`, `SS-`, provas) | `RV-…` | Implementado e validado |
+| `ProjectAnalyst` (análise do projeto ou de um escopo, com prova conferida) — incremento 1, sem síntese final | `PA-…`, `F-…` | Implementado; em validação |
 | Persistência SQLite (`data/qa_orchestrator.db`) | 10 tabelas | Implementado |
-| Suíte automatizada (independente do Ollama) | **247 testes** (`testpaths = tests`) | Coletada e validada nas fases |
+| Suíte automatizada (independente do Ollama) | **257 testes** (`testpaths = tests`) | Coletada e validada nas fases |
 
 ### 1.4 Pendências e limitações conhecidas
 
@@ -295,8 +297,8 @@ A execução controlada (Fase 3) e o orquestrador com Quality Gate (Fase 4) fora
 | 7 (a) | Bug Investigator | **Concluída** |
 | 7b | Security Tester | **Concluída** |
 | 8 | QA Reviewer (etapas 1, 2 e 3) | **Concluída** |
-| Antes da 9 | Adaptação a modelos locais de portes diferentes: interface `LLMProvider` só com Ollama, perfis por modelo, redação no envio, auditoria de provider/modelo ([plano](PLANO-MULTI-PROVIDER-LLM.md), passos 1, 2 e 5) | Etapas 1 e 2 concluídas; próxima: etapa 3 |
-| Antes da 9 | **Agente de análise do projeto inteiro** (linguagens, frameworks, dependências, código, documentação e testes, incluindo a auditoria da suíte existente). Ordem decidida em 19/12/2026: depois das etapas 2 e 3 da adaptação e antes da etapa 4 (calibração), que passa a incluí-lo no benchmark. O modelo faz as detecções e o sistema confere a prova: cada afirmação cita arquivo e linha, conferidos no arquivo real; o que não se confirma fica marcado como "não verificado" (não é apagado). A proporção confirmada serve de medida de qualidade por modelo | Planejada |
+| Antes da 9 | Adaptação a modelos locais de portes diferentes: interface `LLMProvider` só com Ollama, perfis por modelo, redação no envio, auditoria de provider/modelo ([plano](PLANO-MULTI-PROVIDER-LLM.md), passos 1, 2 e 5) | Etapas 1 e 2 concluídas; etapa 3 depois do agente de análise do projeto |
+| Antes da 9 | **Agente de análise do projeto inteiro** (linguagens, frameworks, dependências, código, documentação e testes, incluindo a auditoria da suíte existente). Ordem (19/12/2026, revista no mesmo dia): **antecipado para antes da etapa 3**, porque o usuário precisa de análise de código já; os tamanhos de leitura ficam num lugar só, com os valores do 4B, para a etapa 3 ajustar depois. A etapa 4 (calibração) passa a incluí-lo no benchmark. O modelo faz as detecções e o sistema confere a prova: cada afirmação cita arquivo e linha, conferidos no arquivo real; o que não se confirma fica marcado como "não verificado" (não é apagado). A proporção confirmada serve de medida de qualidade por modelo | Planejada |
 | 9 | Orquestração multiagente com LangGraph | Planejada |
 | 10 | Memória semântica (ChromaDB) e integrações (GitHub, CI/CD) | Planejada |
 | — | Provedores remotos de modelo (Gemini, Anthropic, OpenAI) | Planejado, depois do escopo local ([plano](PLANO-MULTI-PROVIDER-LLM.md)) |
@@ -542,9 +544,18 @@ Regras em `app/review/reports.py` (nova versão `BI-…` ou `SS-…`; achados de
 
 ---
 
-## 11. Referência de API, Configuração e Operação Local
+## 11. Agente de Análise do Projeto — Project Analyst (`Em construção`)
 
-### 11.1 Inicialização local
+- **Objetivo:** o modelo lê o projeto (ou um escopo de pastas e arquivos) e detecta linguagens, frameworks, dependências, configuração, componentes, testes, documentação e riscos; o sistema confere a prova de cada afirmação.
+- **Incremento 1 (19/12/2026):** leitura, detecção por pedaço, conferência e relatório por tipo. **Incremento 2 (próximo):** síntese final pelo modelo, usando só as constatações verificadas.
+- **Fluxo:** inventário pelo Git (respeita `.gitignore`) → escopo (`paths`) → categorias (dependências, configuração, README, código, testes, documentação; binários, lockfiles e gerados ficam de fora) → leitura com redação completa → pedaços de até 3.500 caracteres com número de linha (arquivos pequenos juntos, grandes divididos sem quebrar linha) → uma chamada por pedaço com JSON Schema (`file` restrito aos arquivos do pedaço, até 8 constatações) → conferência → SQLite (`project_analyses`, `PA-…`).
+- **Conferência da prova (`app/project_analysis/verification.py`):** cada constatação traz `file`, `line` e `evidence` (trecho literal). É `verificada` se o trecho existe no arquivo mostrado (na linha citada, a até 2 linhas — linha ajustada —, em outra linha do arquivo ou atravessando linhas); senão fica `não verificada` com o motivo (trecho não encontrado, arquivo fora do pedaço, sem trecho). Nada é apagado. A proporção verificada é a medida de qualidade por modelo.
+- **Limites (`ChunkLimits`, valores do 4B; a etapa 3 vai ajustá-los por modelo):** 3.500 caracteres por pedaço, 300 por linha, arquivos até 200 KB, `max_chunks` padrão 12. A ordem de leitura prioriza dependências, configuração e README, depois código, testes e documentação; o que não coube aparece na cobertura (`files_not_analyzed`). Para após 3 pedaços seguidos com erro.
+- **Custo no 4B em CPU:** cada pedaço leva de ~30 s a 2 min. `collector-core-primary` inteiro = 188 pedaços (horas); `app/api/routes` = 23 pedaços.
+
+## 12. Referência de API, Configuração e Operação Local
+
+### 12.1 Inicialização local
 
 ```bash
 cd ~/qa_orchestrator
@@ -555,12 +566,12 @@ ollama pull qwen3:4b-instruct
 python -m app.main                  # usa API_HOST e API_PORT do .env (padrão 127.0.0.1:8000)
 # ou em desenvolvimento:
 uvicorn app.main:app --host 127.0.0.1 --port 8002 --reload
-pytest -q                           # suíte offline (247 testes)
+pytest -q                           # suíte offline (257 testes)
 ```
 
 > **Observação sobre portas:** a porta `8000` estava ocupada por outra aplicação durante validações locais; por isso os exemplos operacionais usam `8002` (padrão de `API_PORT` continua `8000`).
 
-### 11.2 Variáveis de ambiente (`app/core/config.py` e `.env.example`)
+### 12.2 Variáveis de ambiente (`app/core/config.py` e `.env.example`)
 
 | Variável | Padrão em `config.py` | Observação |
 |---|---|---|
@@ -585,7 +596,7 @@ pytest -q                           # suíte offline (247 testes)
 | `EXECUTION_MAX_FILE_SIZE_MB` | `50` | `RLIMIT_FSIZE` |
 | `EXECUTION_MAX_CONCURRENCY` | `1` | Excedente retorna `429` |
 
-### 11.3 Mapa completo de endpoints (42 rotas)
+### 12.3 Mapa completo de endpoints (46 rotas)
 
 | Área | Método e caminho | Notas / códigos principais |
 |---|---|---|
@@ -602,8 +613,9 @@ pytest -q                           # suíte offline (247 testes)
 | Investigação | `POST /bug-investigations`, `GET /bug-investigations`, `GET /bug-investigations/{id}`, `GET /bug-investigations/{id}/report` | `422` sem campo de relato; `BI-…` |
 | Segurança | `POST /security-scans`, `GET /security-scans`, `GET /security-scans/{id}`, `GET /security-scans/{id}/report`, `POST /security-scans/{id}/findings/{fid}/dismiss` | `triage`, `max_triage`, `generate_cases`; `dismiss` exige token |
 | Revisão | `POST /reviews`, `GET /reviews`, `GET /reviews/{id}`, `GET /reviews/{id}/report`, `GET /reviews/{id}/diff` | `target_id` (`AP-`/`TD-`/`BI-`/`SS-`), `use_model`, `suggest_fixes` |
+| Análise do projeto | `POST /project-analyses`, `GET /project-analyses`, `GET /project-analyses/{id}`, `GET /project-analyses/{id}/report` | `paths` (escopo relativo à raiz; vazio = projeto inteiro), `max_chunks` (1–300, padrão 12) |
 
-### 11.4 Exemplos rápidos de uso (`curl`)
+### 12.4 Exemplos rápidos de uso (`curl`)
 
 ```bash
 # QA Analyst
@@ -641,9 +653,9 @@ curl -X POST http://127.0.0.1:8002/reviews -H "Content-Type: application/json" \
 
 ---
 
-## 12. Histórico de Commits, Evolução e Reconciliação
+## 13. Histórico de Commits, Evolução e Reconciliação
 
-### 12.1 Histórico completo de commits do Git
+### 13.1 Histórico completo de commits do Git
 
 | # | Hash | Data/hora (`-0300`) | Autor | Resumo | Volume |
 |---|---|---|---|---|---|
@@ -665,7 +677,7 @@ curl -X POST http://127.0.0.1:8002/reviews -H "Content-Type: application/json" \
 | 16 | `42932f2` | `2026-12-19` | Lucas | **Documentação**: histórico dos commits da etapa 2. | branch `adaptacao-etapa-2` |
 | 17 | `10fb3e9` | `2026-12-19` | Lucas | **Imports de `unittest.mock` e `request_id` em todos os eventos**: validador completa `patch`/`MagicMock`/`AsyncMock` e afins; `RequestIdMiddleware` liga cada `llm_call` à requisição (`X-Request-ID` em todas as rotas). *(244 testes)* | branch `adaptacao-etapa-2` |
 
-### 12.2 Marcos cronológicos pré-commit inicial (conforme `docs/08-changelog.md`)
+### 13.2 Marcos cronológicos pré-commit inicial (conforme `docs/08-changelog.md`)
 
 Como as Fases 1 a 6 entraram juntas no commit `0de90e4` (`2026-12-15`), o detalhamento interno de sua evolução está preservado em `08-changelog.md` (todos datados em `2026-12-15`):
 - **Fase 1 (6 testes):** API FastAPI, cliente Ollama, `QAAnalyst`, `qwen3:4b-instruct`, `/no_think`, Pydantic estruturado, auditoria, `/metrics`, `requirements.lock`.
@@ -676,7 +688,7 @@ Como as Fases 1 a 6 entraram juntas no commit `0de90e4` (`2026-12-15`), o detalh
 - **Fase 5 (96 → 99 → 102 testes):** extração AST, JSON Schema, renomeação `case_designs.py`/`case_designer.py`, `testpaths = tests`, limite 2.000 tokens, aproveitamento parcial e modo `per_type`.
 - **Fase 6 (122 → 123 testes):** `AutomationEngineer`, validação AST, diff `git apply`, `__init__` da classe, modelo Playwright, aplicação `AP-b7032ef059c7` e remoção da regra específica de login no `QAAnalyst`.
 
-### 12.3 Reconciliação e divergências encontradas (registro da compilação de 19/12/2026)
+### 13.3 Reconciliação e divergências encontradas (registro da compilação de 19/12/2026)
 
 Ao cruzar os 16 arquivos de `docs/` com o histórico Git e o código atual, foram identificadas e reconciliadas neste documento as seguintes divergências:
 
@@ -687,10 +699,10 @@ Ao cruzar os 16 arquivos de `docs/` com o histórico Git e o código atual, fora
 5. **Commit `cbbe493` ausente nos `.md` individuais:** a correção do campo `status` na exportação de desenhos de segurança não constava em `docs/08-changelog.md` nem em `docs/14-fase-7b.md`. → *Incluída nas Seções 9.2 e 12.1.*
 6. **`README.md` na raiz (fora de `docs/`):** o cabeçalho na linha 11 dizia "Fases 1 a 7 concluídas", embora a própria tabela e o roadmap já marcassem a Fase 8 como concluída. → *Atualizado para Fases 1 a 8 e links apontando para `docs/DOCUMENTACAO-COMPLETA.md` (assim como o aviso no topo de `qa-agent-ecosystem-context.md`). Os 16 arquivos `.md` anteriores de `docs/` foram removidos, permanecendo preservados no histórico Git.*
 
-### 12.4 Como manter este documento
+### 13.4 Como manter este documento
 
-- **Nova fase ou etapa:** ganha seção própria antes da Seção 11 (ex.: Fase 9 → nova Seção 11; a referência e o histórico são renumerados). Cada seção de fase traz objetivo, fora do escopo, fluxo, regras e validações reais.
-- **Changelog:** a cada commit relevante, acrescentar uma linha na tabela da Seção 12.1 (hash, data, resumo e contagem de testes). Não reescrever linhas antigas.
+- **Nova fase ou etapa:** ganha seção própria antes da referência (hoje Seção 12; ex.: Fase 9 → nova Seção 12; a referência e o histórico são renumerados). Cada seção de fase traz objetivo, fora do escopo, fluxo, regras e validações reais.
+- **Changelog:** a cada commit relevante, acrescentar uma linha na tabela da Seção 13.1 (hash, data, resumo e contagem de testes). Não reescrever linhas antigas.
 - **Estado atual:** atualizar as Seções 1.3 e 1.4, a tabela de regras (3.1) e o roteiro (4.4) no mesmo commit que muda o comportamento.
 - **Planos ainda não implementados:** ficam em arquivo próprio nesta pasta (`PLANO-*.md`); aqui entram só o resumo e as decisões. Quando o plano for implementado, o conteúdo útil migra para a seção da fase e o arquivo do plano é removido.
-- **Referências de configuração e API (Seção 11):** conferir contra `app/core/config.py` e as rotas FastAPI antes de cada atualização.
+- **Referências de configuração e API (Seção 12):** conferir contra `app/core/config.py` e as rotas FastAPI antes de cada atualização.

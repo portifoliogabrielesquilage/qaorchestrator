@@ -8,7 +8,7 @@ sustentada por uma evidência rastreável.
 Feito com **FastAPI**, usando modelos locais via **Ollama**. Por padrão é o
 `qwen3:4b-instruct`, que roda em CPU. Nenhum código sai da sua máquina.
 
-> Status: **Fases 1 a 8 concluídas** (incluindo Bug Investigator, Security Tester e QA Reviewer), com 247 testes automatizados passando.
+> Status: **Fases 1 a 8 concluídas** (incluindo Bug Investigator, Security Tester e QA Reviewer), com 257 testes automatizados passando.
 > Projeto em desenvolvimento ativo.
 
 ---
@@ -102,7 +102,7 @@ curl -s http://127.0.0.1:8000/qa-runs/<RUN-id>/report
 ```
 
 Mais exemplos, incluindo Test Designer e Automation Engineer, estão em
-[docs/DOCUMENTACAO-COMPLETA.md](docs/DOCUMENTACAO-COMPLETA.md#114-exemplos-rápidos-de-uso-curl).
+[docs/DOCUMENTACAO-COMPLETA.md](docs/DOCUMENTACAO-COMPLETA.md#124-exemplos-rápidos-de-uso-curl).
 
 ## Endpoints principais
 

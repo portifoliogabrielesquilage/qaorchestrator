@@ -718,3 +718,59 @@ class ReviewStore(AuditStore):
                 if item.get("case_id"):
                     latest.setdefault(item["case_id"], (review["id"], item["verdict"]))
         return {case_id: rid for case_id, (rid, verdict) in latest.items() if verdict == "rejeitar"}
+
+
+# Análises do projeto (Project Analyst) -------------------------------------------------
+
+PROJECT_ANALYSIS_SCHEMA = """
+CREATE TABLE IF NOT EXISTS project_analyses (
+    id TEXT PRIMARY KEY,
+    created_at TEXT NOT NULL,
+    repository_path TEXT NOT NULL,
+    requested_by TEXT NOT NULL,
+    status TEXT NOT NULL,
+    payload TEXT NOT NULL
+);
+"""
+
+
+class ProjectAnalysisStore(AuditStore):
+    """Análises do Project Analyst, no mesmo banco da auditoria."""
+
+    def __init__(self, db_path: str | Path) -> None:
+        super().__init__(db_path)
+        with self._connect() as connection:
+            connection.executescript(PROJECT_ANALYSIS_SCHEMA)
+
+    def save_analysis(self, analysis: dict[str, Any]) -> None:
+        analysis.setdefault("created_at", utc_now())
+        with self._connect() as connection:
+            connection.execute(
+                "INSERT INTO project_analyses (id, created_at, repository_path, requested_by, status, payload) "
+                "VALUES (?, ?, ?, ?, ?, ?)",
+                (
+                    analysis["id"],
+                    analysis["created_at"],
+                    analysis["repository_path"],
+                    analysis["requested_by"],
+                    analysis["status"],
+                    json.dumps(analysis, ensure_ascii=False),
+                ),
+            )
+
+    def get_analysis(self, analysis_id: str) -> dict[str, Any] | None:
+        with self._connect() as connection:
+            row = connection.execute(
+                "SELECT payload FROM project_analyses WHERE id = ?", (analysis_id,)
+            ).fetchone()
+        return json.loads(row["payload"]) if row else None
+
+    def list_analyses(self, limit: int = 50) -> list[dict[str, Any]]:
+        with self._connect() as connection:
+            rows = connection.execute(
+                "SELECT payload FROM project_analyses ORDER BY created_at DESC LIMIT ?", (limit,)
+            ).fetchall()
+        return [
+            {k: p.get(k) for k in ("id", "created_at", "repository_path", "paths", "requested_by", "status", "summary")}
+            for p in (json.loads(row["payload"]) for row in rows)
+        ]

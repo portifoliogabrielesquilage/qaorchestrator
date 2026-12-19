@@ -8,6 +8,7 @@ from pydantic import BaseModel, Field
 
 from app.agents.qa_analyst import qa_analyst
 from app.api import executions as executions_api
+from app.api import project_analyses as project_analyses_api
 from app.api import runs as runs_api
 from app.api import automation as automation_api
 from app.api import bug_investigations as bug_investigations_api
@@ -27,6 +28,7 @@ from app.execution.container import (
     build_review_service,
     build_security_scan_service,
     build_test_design_service,
+    build_project_analysis_service,
 )
 from app.repositories.inspector import (
     RepositoryAccessError,
@@ -60,6 +62,8 @@ security_scans_api.service = build_security_scan_service(executions_api.approval
 app.include_router(security_scans_api.router)
 reviews_api.service = build_review_service(executions_api.approval_service)
 app.include_router(reviews_api.router)
+project_analyses_api.service = build_project_analysis_service(executions_api.approval_service)
+app.include_router(project_analyses_api.router)
 
 
 class QAAnalysisRequest(BaseModel):

@@ -11,9 +11,11 @@ from app.orchestration.planner import VerificationPlanner
 from app.orchestration.quality_gate import QualityGateEvaluator
 from app.automation.service import AutomationService
 from app.investigation.service import BugInvestigationService
+from app.project_analysis.service import ProjectAnalysisService
 from app.review.service import ReviewService
 from app.security.service import SecurityScanService
 from app.storage.audit_store import (
+    ProjectAnalysisStore,
     AutomationProposalStore,
     BugInvestigationStore,
     QARunStore,
@@ -101,4 +103,12 @@ def build_review_service(approvals: ApprovalService) -> ReviewService:
         audit=audit_log,
         investigations=BugInvestigationStore(approvals.store.db_path),
         scans=SecurityScanStore(approvals.store.db_path),
+    )
+
+
+def build_project_analysis_service(approvals: ApprovalService) -> ProjectAnalysisService:
+    return ProjectAnalysisService(
+        store=ProjectAnalysisStore(approvals.store.db_path),
+        inspector=approvals.inspector,
+        audit=audit_log,
     )

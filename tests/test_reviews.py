@@ -199,7 +199,7 @@ def client() -> AsyncClient:
 
 def fake_model(*, system_prompt: str, user_prompt: str, max_output_tokens: int, response_schema: dict) -> str:
     if "revisor de QA" in system_prompt:
-        payload = json.loads(user_prompt.split("\n", 2)[2])
+        payload = json.loads(user_prompt.split("\n", 1)[1])
         adherence = "parcial" if payload["caso"]["id"] == "TC-001" else "aderente"
         return json.dumps({"adherence": adherence, "issues": ["não cria o item antes"], "explanation": "e"})
     assert "revisao" in user_prompt and "problemas_encontrados" in user_prompt
@@ -211,8 +211,8 @@ async def test_review_proposal_with_model_and_accepted_fix(repo: Path) -> None:
     proposal_id = save_proposal(repo, "a1a1a1a1a1a1")
     async with client() as c:
         with (
-            patch("app.review.service.ollama_client.health_check", new_callable=AsyncMock) as check,
-            patch("app.agents.qa_reviewer.ollama_client.chat", new_callable=AsyncMock) as chat,
+            patch("app.core.llm.llm_provider.health_check", new_callable=AsyncMock) as check,
+            patch("app.core.llm.llm_provider.chat", new_callable=AsyncMock) as chat,
         ):
             check.return_value = True
             chat.side_effect = fake_model
@@ -249,8 +249,8 @@ async def test_fix_that_does_not_improve_is_discarded(repo: Path) -> None:
 
     async with client() as c:
         with (
-            patch("app.review.service.ollama_client.health_check", new_callable=AsyncMock) as check,
-            patch("app.agents.qa_reviewer.ollama_client.chat", new_callable=AsyncMock) as chat,
+            patch("app.core.llm.llm_provider.health_check", new_callable=AsyncMock) as check,
+            patch("app.core.llm.llm_provider.chat", new_callable=AsyncMock) as chat,
         ):
             check.return_value = True
             chat.side_effect = model
@@ -264,12 +264,12 @@ async def test_fix_that_does_not_improve_is_discarded(repo: Path) -> None:
 async def test_rules_only_review_and_errors(repo: Path) -> None:
     proposal_id = save_proposal(repo, "c3c3c3c3c3c3")
     async with client() as c:
-        with patch("app.agents.qa_reviewer.ollama_client.chat", new_callable=AsyncMock) as chat:
+        with patch("app.core.llm.llm_provider.chat", new_callable=AsyncMock) as chat:
             rules_only = await c.post("/reviews", json={"target_id": proposal_id, "requested_by": "ana", "use_model": False})
         missing = await c.post("/reviews", json={"target_id": "AP-000000000000", "requested_by": "ana", "use_model": False})
         bad_id = await c.post("/reviews", json={"target_id": "XX-123", "requested_by": "ana"})
         not_found = await c.get("/reviews/RV-000000000000")
-        with patch("app.review.service.ollama_client.health_check", new_callable=AsyncMock) as check:
+        with patch("app.core.llm.llm_provider.health_check", new_callable=AsyncMock) as check:
             check.return_value = False
             down = await c.post("/reviews", json={"target_id": proposal_id, "requested_by": "ana"})
     body = rules_only.json()
@@ -287,14 +287,14 @@ async def test_model_only_problem_gets_no_generated_fix(repo: Path) -> None:
 
     def model(**kwargs) -> str:
         assert "revisor de QA" in kwargs["system_prompt"], "não deve pedir correção ao Automation Engineer"
-        payload = json.loads(kwargs["user_prompt"].split("\n", 2)[2])
+        payload = json.loads(kwargs["user_prompt"].split("\n", 1)[1])
         adherence = "divergente" if payload["caso"]["id"] == "TC-002" else "aderente"
         return json.dumps({"adherence": adherence, "issues": ["x"] if adherence != "aderente" else [], "explanation": "e"})
 
     async with client() as c:
         with (
-            patch("app.review.service.ollama_client.health_check", new_callable=AsyncMock) as check,
-            patch("app.agents.qa_reviewer.ollama_client.chat", new_callable=AsyncMock) as chat,
+            patch("app.core.llm.llm_provider.health_check", new_callable=AsyncMock) as check,
+            patch("app.core.llm.llm_provider.chat", new_callable=AsyncMock) as chat,
             patch("app.review.service.ReviewService._suggest_test_fix", new_callable=AsyncMock) as fix,
         ):
             check.return_value = True
@@ -384,7 +384,7 @@ def save_design(root: Path, suffix: str) -> str:
 
 
 def case_model(*, system_prompt: str, user_prompt: str, max_output_tokens: int, response_schema: dict) -> str:
-    payload = json.loads(user_prompt.split("\n", 2)[2])
+    payload = json.loads(user_prompt.split("\n", 1)[1])
     if "Avalia se um caso" in system_prompt:
         assessment = "contradiz_codigo" if payload["caso"]["id"] == "TC-002" else "coerente"
         return json.dumps({"assessment": assessment, "issues": [], "explanation": "e"})
@@ -401,8 +401,8 @@ async def test_review_design_creates_corrected_design_and_warns_automation(repo:
     design_id = save_design(repo, "e5e5e5e5e5e5")
     async with client() as c:
         with (
-            patch("app.review.service.ollama_client.health_check", new_callable=AsyncMock) as check,
-            patch("app.agents.qa_reviewer.ollama_client.chat", new_callable=AsyncMock) as chat,
+            patch("app.core.llm.llm_provider.health_check", new_callable=AsyncMock) as check,
+            patch("app.core.llm.llm_provider.chat", new_callable=AsyncMock) as chat,
         ):
             check.return_value = True
             chat.side_effect = case_model
@@ -412,8 +412,8 @@ async def test_review_design_creates_corrected_design_and_warns_automation(repo:
         original = await c.get(f"/test-designs/{design_id}")
         report = await c.get(f"/reviews/{review['id']}/report")
         with (
-            patch("app.automation.service.ollama_client.health_check", new_callable=AsyncMock) as check2,
-            patch("app.agents.automation_engineer.ollama_client.chat", new_callable=AsyncMock) as chat2,
+            patch("app.core.llm.llm_provider.health_check", new_callable=AsyncMock) as check2,
+            patch("app.core.llm.llm_provider.chat", new_callable=AsyncMock) as chat2,
         ):
             check2.return_value = True
             chat2.return_value = json.dumps(FIXED)
@@ -515,7 +515,7 @@ def bi_report() -> str:
 
 
 def report_model(*, system_prompt: str, user_prompt: str, max_output_tokens: int, response_schema: dict) -> str:
-    payload = json.loads(user_prompt.split("\n", 2)[2])
+    payload = json.loads(user_prompt.split("\n", 1)[1])
     if "relatório de investigação de bug" in system_prompt and "Corrige UMA linha" not in system_prompt:
         assert "# pkg/items.py:7-12" in payload["codigo_lido_na_investigacao"]
         return json.dumps({"assessment": "duvidoso", "explanation": "e", "problems": [
@@ -548,8 +548,8 @@ async def test_review_investigation_creates_corrected_report(repo: Path) -> None
     })
     async with client() as c:
         with (
-            patch("app.review.service.ollama_client.health_check", new_callable=AsyncMock) as check,
-            patch("app.agents.qa_reviewer.ollama_client.chat", new_callable=AsyncMock) as chat,
+            patch("app.core.llm.llm_provider.health_check", new_callable=AsyncMock) as check,
+            patch("app.core.llm.llm_provider.chat", new_callable=AsyncMock) as chat,
         ):
             check.return_value = True
             chat.side_effect = report_model
@@ -595,8 +595,8 @@ async def test_review_scan_redacts_leak_and_flags_dismissed_real_finding(repo: P
     })
     async with client() as c:
         with (
-            patch("app.review.service.ollama_client.health_check", new_callable=AsyncMock) as check,
-            patch("app.agents.qa_reviewer.ollama_client.chat", new_callable=AsyncMock) as chat,
+            patch("app.core.llm.llm_provider.health_check", new_callable=AsyncMock) as check,
+            patch("app.core.llm.llm_provider.chat", new_callable=AsyncMock) as chat,
         ):
             check.return_value = True
             chat.side_effect = report_model

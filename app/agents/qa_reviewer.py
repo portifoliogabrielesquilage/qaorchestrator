@@ -8,7 +8,7 @@ só pode elevar "aprovado" para "ajustar", nunca para "rejeitar".
 import json
 from typing import Any
 
-from app.core.ollama import ollama_client
+from app.core.llm import get_llm_provider
 
 ADHERENCE = ["aderente", "parcial", "divergente"]
 REVIEW_MAX_OUTPUT_TOKENS = 700
@@ -146,9 +146,9 @@ responda somente com o JSON pedido.
             "teste": test_code[:MAX_CODE_CHARS],
             "problemas_ja_detectados": rule_issues,
         }
-        return await ollama_client.chat(
+        return await get_llm_provider().chat(
             system_prompt=self.TEST_PROMPT,
-            user_prompt="/no_think\nRevise o teste abaixo.\n" + json.dumps(payload, ensure_ascii=False),
+            user_prompt="Revise o teste abaixo.\n" + json.dumps(payload, ensure_ascii=False),
             max_output_tokens=REVIEW_MAX_OUTPUT_TOKENS,
             response_schema=TEST_SCHEMA,
         )
@@ -199,9 +199,9 @@ Regras:
         self, *, case: dict[str, Any], unit: dict[str, Any], unit_code: str, rule_issues: list[str]
     ) -> str:
         payload = {**self._case_payload(case, unit, unit_code), "problemas_ja_detectados": rule_issues}
-        return await ollama_client.chat(
+        return await get_llm_provider().chat(
             system_prompt=self.CASE_PROMPT,
-            user_prompt="/no_think\nRevise o caso abaixo.\n" + json.dumps(payload, ensure_ascii=False),
+            user_prompt="Revise o caso abaixo.\n" + json.dumps(payload, ensure_ascii=False),
             max_output_tokens=REVIEW_MAX_OUTPUT_TOKENS,
             response_schema=CASE_SCHEMA,
         )
@@ -210,9 +210,9 @@ Regras:
         self, *, case: dict[str, Any], unit: dict[str, Any], unit_code: str, problems: list[str]
     ) -> str:
         payload = {**self._case_payload(case, unit, unit_code), "problemas": problems}
-        return await ollama_client.chat(
+        return await get_llm_provider().chat(
             system_prompt=self.REWRITE_PROMPT,
-            user_prompt="/no_think\nReescreva o caso corrigindo os problemas.\n" + json.dumps(payload, ensure_ascii=False),
+            user_prompt="Reescreva o caso corrigindo os problemas.\n" + json.dumps(payload, ensure_ascii=False),
             max_output_tokens=REVIEW_MAX_OUTPUT_TOKENS,
             response_schema=REWRITE_SCHEMA,
         )
@@ -297,9 +297,9 @@ Regras:
             "codigo_lido_na_investigacao": code[:MAX_CASE_CODE_CHARS * 2],
             "problemas_ja_detectados": rule_issues,
         }
-        return await ollama_client.chat(
+        return await get_llm_provider().chat(
             system_prompt=self.BI_PROMPT,
-            user_prompt="/no_think\nRevise o relatório abaixo.\n" + json.dumps(payload, ensure_ascii=False),
+            user_prompt="Revise o relatório abaixo.\n" + json.dumps(payload, ensure_ascii=False),
             max_output_tokens=REVIEW_MAX_OUTPUT_TOKENS,
             response_schema=BI_SCHEMA,
         )
@@ -312,9 +312,9 @@ Regras:
             "problemas": problems,
             "codigo": code[:MAX_CASE_CODE_CHARS * 2],
         }
-        return await ollama_client.chat(
+        return await get_llm_provider().chat(
             system_prompt=self.BI_REWRITE_PROMPT,
-            user_prompt="/no_think\nCorrija a linha.\n" + json.dumps(payload, ensure_ascii=False),
+            user_prompt="Corrija a linha.\n" + json.dumps(payload, ensure_ascii=False),
             max_output_tokens=REVIEW_MAX_OUTPUT_TOKENS,
             response_schema=LINE_SCHEMA,
         )
@@ -336,18 +336,18 @@ Regras:
 
     async def review_finding(self, *, finding: dict[str, Any], code: str, rule_issues: list[str]) -> str:
         payload = {**self._finding_payload(finding, code), "problemas_ja_detectados": rule_issues}
-        return await ollama_client.chat(
+        return await get_llm_provider().chat(
             system_prompt=self.SS_PROMPT,
-            user_prompt="/no_think\nRevise a triagem do achado.\n" + json.dumps(payload, ensure_ascii=False),
+            user_prompt="Revise a triagem do achado.\n" + json.dumps(payload, ensure_ascii=False),
             max_output_tokens=REVIEW_MAX_OUTPUT_TOKENS,
             response_schema=SS_SCHEMA,
         )
 
     async def rewrite_fix(self, *, finding: dict[str, Any], code: str, problems: list[str]) -> str:
         payload = {**self._finding_payload(finding, code), "problemas": problems}
-        return await ollama_client.chat(
+        return await get_llm_provider().chat(
             system_prompt=self.SS_FIX_PROMPT,
-            user_prompt="/no_think\nReescreva a correção.\n" + json.dumps(payload, ensure_ascii=False),
+            user_prompt="Reescreva a correção.\n" + json.dumps(payload, ensure_ascii=False),
             max_output_tokens=REVIEW_MAX_OUTPUT_TOKENS,
             response_schema=FIX_SCHEMA,
         )

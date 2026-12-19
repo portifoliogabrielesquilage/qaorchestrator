@@ -193,8 +193,8 @@ def fake_model(**kwargs) -> str:
 @pytest.mark.asyncio
 async def test_create_design_end_to_end_with_exports(repo: Path) -> None:
     with (
-        patch("app.test_design.service.ollama_client.health_check", new_callable=AsyncMock) as check,
-        patch("app.agents.case_designer.ollama_client.chat", new_callable=AsyncMock) as chat,
+        patch("app.core.llm.llm_provider.health_check", new_callable=AsyncMock) as check,
+        patch("app.core.llm.llm_provider.chat", new_callable=AsyncMock) as chat,
     ):
         check.return_value = True
         chat.side_effect = fake_model
@@ -235,8 +235,8 @@ async def test_partial_design_when_a_batch_fails(repo: Path) -> None:
         return value if value is not None else fake_model(**kwargs)
 
     with (
-        patch("app.test_design.service.ollama_client.health_check", new_callable=AsyncMock) as check,
-        patch("app.agents.case_designer.ollama_client.chat", new_callable=AsyncMock) as chat,
+        patch("app.core.llm.llm_provider.health_check", new_callable=AsyncMock) as check,
+        patch("app.core.llm.llm_provider.chat", new_callable=AsyncMock) as chat,
     ):
         check.return_value = True
         chat.side_effect = side_effect
@@ -256,7 +256,7 @@ async def test_partial_design_when_a_batch_fails(repo: Path) -> None:
 
 @pytest.mark.asyncio
 async def test_extract_only_does_not_call_model(repo: Path) -> None:
-    with patch("app.agents.case_designer.ollama_client.chat", new_callable=AsyncMock) as chat:
+    with patch("app.core.llm.llm_provider.chat", new_callable=AsyncMock) as chat:
         async with client() as c:
             body = (
                 await c.post(
@@ -274,7 +274,7 @@ async def test_extract_only_does_not_call_model(repo: Path) -> None:
 async def test_design_errors(repo: Path, tmp_path: Path) -> None:
     outside = tmp_path / "fora"
     outside.mkdir()
-    with patch("app.test_design.service.ollama_client.health_check", new_callable=AsyncMock) as check:
+    with patch("app.core.llm.llm_provider.health_check", new_callable=AsyncMock) as check:
         check.return_value = False
         async with client() as c:
             denied = await c.post("/test-designs", json={"repository_path": str(outside), "requested_by": "a"})
@@ -326,8 +326,8 @@ async def test_truncated_batch_is_partial_with_warning(repo: Path) -> None:
         return fake_model(**kwargs)[:-3]  # corta o fim do JSON
 
     with (
-        patch("app.test_design.service.ollama_client.health_check", new_callable=AsyncMock) as check,
-        patch("app.agents.case_designer.ollama_client.chat", new_callable=AsyncMock) as chat,
+        patch("app.core.llm.llm_provider.health_check", new_callable=AsyncMock) as check,
+        patch("app.core.llm.llm_provider.chat", new_callable=AsyncMock) as chat,
     ):
         check.return_value = True
         chat.side_effect = truncated_model
@@ -369,8 +369,8 @@ async def test_per_type_mode_makes_one_call_per_unit_and_type(repo: Path) -> Non
         )
 
     with (
-        patch("app.test_design.service.ollama_client.health_check", new_callable=AsyncMock) as check,
-        patch("app.agents.case_designer.ollama_client.chat", new_callable=AsyncMock) as chat,
+        patch("app.core.llm.llm_provider.health_check", new_callable=AsyncMock) as check,
+        patch("app.core.llm.llm_provider.chat", new_callable=AsyncMock) as chat,
     ):
         check.return_value = True
         chat.side_effect = per_type_model
@@ -416,8 +416,8 @@ async def test_duplicates_across_calls_are_removed(repo: Path) -> None:
         )
 
     with (
-        patch("app.test_design.service.ollama_client.health_check", new_callable=AsyncMock) as check,
-        patch("app.agents.case_designer.ollama_client.chat", new_callable=AsyncMock) as chat,
+        patch("app.core.llm.llm_provider.health_check", new_callable=AsyncMock) as check,
+        patch("app.core.llm.llm_provider.chat", new_callable=AsyncMock) as chat,
     ):
         check.return_value = True
         chat.side_effect = same_title

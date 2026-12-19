@@ -1,6 +1,6 @@
 """Agente Bug Investigator: hipóteses de causa raiz para uma falha relatada pelo QA."""
 
-from app.core.ollama import ollama_client
+from app.core.llm import get_llm_provider
 
 SECTIONS = (
     "Resumo da falha",
@@ -46,10 +46,10 @@ Organize a resposta exatamente com estes títulos:
 
     async def investigate(self, *, context_text: str) -> str:
         user_prompt = (
-            "/no_think\nINVESTIGUE A FALHA ABAIXO. RESPONDA EM PORTUGUÊS BRASILEIRO, "
+            "INVESTIGUE A FALHA ABAIXO. RESPONDA EM PORTUGUÊS BRASILEIRO, "
             "usando exatamente os sete títulos pedidos.\n\n" + context_text
         )
-        return await ollama_client.chat(
+        return await get_llm_provider().chat(
             system_prompt=self.SYSTEM_PROMPT,
             user_prompt=user_prompt,
             max_output_tokens=REPORT_MAX_OUTPUT_TOKENS,

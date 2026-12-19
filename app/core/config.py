@@ -1,11 +1,17 @@
 from functools import lru_cache
 
+from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
 class Settings(BaseSettings):
     APP_NAME: str = "QA Agent Ecosystem"
     APP_VERSION: str = "0.1.0"
+
+    # Provedor de modelo (por enquanto só "ollama") e limite de chamadas
+    # simultâneas ao modelo; as excedentes esperam na fila.
+    LLM_PROVIDER: str = "ollama"
+    LLM_MAX_CONCURRENCY: int = Field(default=1, ge=1)
 
     OLLAMA_BASE_URL: str = "http://127.0.0.1:11434"
     OLLAMA_MODEL: str = "qwen3:4b-instruct"

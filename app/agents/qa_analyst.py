@@ -1,4 +1,4 @@
-from app.core.ollama import ollama_client
+from app.core.llm import get_llm_provider
 
 
 class QAAnalyst:
@@ -74,8 +74,7 @@ isso explicitamente em vez de preencher a lacuna com uma suposição.
         objective: str,
         max_output_tokens: int | None = None,
     ) -> str:
-        user_prompt = f"""/no_think
-RESPONDA EXCLUSIVAMENTE EM PORTUGUÊS BRASILEIRO.
+        user_prompt = f"""RESPONDA EXCLUSIVAMENTE EM PORTUGUÊS BRASILEIRO.
 NÃO escreva em inglês. NÃO descreva seu raciocínio. Entregue somente a análise final,
 usando exatamente os seis títulos solicitados no prompt do sistema.
 
@@ -89,7 +88,7 @@ Contexto disponibilizado:
 
 Realize uma análise de qualidade com base exclusivamente nas informações fornecidas.
 """
-        return await ollama_client.chat(
+        return await get_llm_provider().chat(
             system_prompt=self.SYSTEM_PROMPT,
             user_prompt=user_prompt,
             max_output_tokens=max_output_tokens,

@@ -153,7 +153,7 @@ def design_model(**kwargs) -> str:
 
 
 def engineer_model(**kwargs) -> str:
-    context = json.loads(kwargs["user_prompt"].split("\n", 2)[2])
+    context = json.loads(kwargs["user_prompt"].split("\n", 1)[1])
     if context["unidade"]["kind"] == "route":
         if "playwright" in context["framework_rules"]:
             return gen(
@@ -172,8 +172,8 @@ def engineer_model(**kwargs) -> str:
 
 async def make_design(c: AsyncClient, repo: Path) -> dict:
     with (
-        patch("app.test_design.service.ollama_client.health_check", new_callable=AsyncMock) as check,
-        patch("app.agents.case_designer.ollama_client.chat", new_callable=AsyncMock) as chat,
+        patch("app.core.llm.llm_provider.health_check", new_callable=AsyncMock) as check,
+        patch("app.core.llm.llm_provider.chat", new_callable=AsyncMock) as chat,
     ):
         check.return_value = True
         chat.side_effect = design_model
@@ -187,8 +187,8 @@ async def test_pytest_proposal_end_to_end(repo: Path) -> None:
         design = await make_design(c, repo)
         case_ids = [case["id"] for case in design["cases"]]
         with (
-            patch("app.automation.service.ollama_client.health_check", new_callable=AsyncMock) as check,
-            patch("app.agents.automation_engineer.ollama_client.chat", new_callable=AsyncMock) as chat,
+            patch("app.core.llm.llm_provider.health_check", new_callable=AsyncMock) as check,
+            patch("app.core.llm.llm_provider.chat", new_callable=AsyncMock) as chat,
         ):
             check.return_value = True
             chat.side_effect = engineer_model
@@ -223,8 +223,8 @@ async def test_playwright_proposal_only_for_routes(repo: Path) -> None:
         by_kind = {next(u["kind"] for u in design["units"] if u["id"] == case["unit_id"]): case["id"]
                    for case in design["cases"]}
         with (
-            patch("app.automation.service.ollama_client.health_check", new_callable=AsyncMock) as check,
-            patch("app.agents.automation_engineer.ollama_client.chat", new_callable=AsyncMock) as chat,
+            patch("app.core.llm.llm_provider.health_check", new_callable=AsyncMock) as check,
+            patch("app.core.llm.llm_provider.chat", new_callable=AsyncMock) as chat,
         ):
             check.return_value = True
             chat.side_effect = engineer_model
@@ -254,8 +254,8 @@ async def test_rejected_generated_code_is_reported(repo: Path) -> None:
     async with client() as c:
         design = await make_design(c, repo)
         with (
-            patch("app.automation.service.ollama_client.health_check", new_callable=AsyncMock) as check,
-            patch("app.agents.automation_engineer.ollama_client.chat", new_callable=AsyncMock) as chat,
+            patch("app.core.llm.llm_provider.health_check", new_callable=AsyncMock) as check,
+            patch("app.core.llm.llm_provider.chat", new_callable=AsyncMock) as chat,
         ):
             check.return_value = True
             chat.return_value = gen("def test_case():\n    os.system('ls')\n    assert True", ["import os"])
@@ -283,7 +283,7 @@ async def test_proposal_errors(repo: Path) -> None:
         bad_case = await c.post(
             "/automation-proposals", json={"design_id": design["id"], "case_ids": ["TC-999"], "requested_by": "a"}
         )
-        with patch("app.automation.service.ollama_client.health_check", new_callable=AsyncMock) as check:
+        with patch("app.core.llm.llm_provider.health_check", new_callable=AsyncMock) as check:
             check.return_value = False
             offline = await c.post(
                 "/automation-proposals",
@@ -453,8 +453,8 @@ async def test_unexpected_validation_error_rejects_only_that_case(repo: Path, mo
         design = await make_design(c, repo)
         case_ids = [case["id"] for case in design["cases"]]
         with (
-            patch("app.automation.service.ollama_client.health_check", new_callable=AsyncMock) as check,
-            patch("app.agents.automation_engineer.ollama_client.chat", new_callable=AsyncMock) as chat,
+            patch("app.core.llm.llm_provider.health_check", new_callable=AsyncMock) as check,
+            patch("app.core.llm.llm_provider.chat", new_callable=AsyncMock) as chat,
         ):
             check.return_value = True
             chat.side_effect = engineer_model

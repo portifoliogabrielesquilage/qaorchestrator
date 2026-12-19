@@ -21,7 +21,7 @@ from app.automation.codegen import (
     validate_generated_test,
 )
 from app.core.audit import AuditLog
-from app.core.ollama import OllamaError, ollama_client
+from app.core.llm import LLMError, get_llm_provider
 from app.repositories.inspector import RepositoryInspector
 from app.storage.audit_store import AutomationProposalStore, ReviewStore
 
@@ -146,7 +146,7 @@ class AutomationService:
             else:
                 to_generate.append((case, unit))
 
-        if to_generate and not await ollama_client.health_check():
+        if to_generate and not await get_llm_provider().health_check():
             raise EngineerUnavailableError("Ollama não está disponível.")
 
         for case, unit in to_generate:
@@ -156,7 +156,7 @@ class AutomationService:
             try:
                 raw = await generator.write(case, unit, framework)
                 test = generator.validate(raw, case, unit, framework)
-            except OllamaError as error:
+            except LLMError as error:
                 rejected.append({"case_id": case["id"], "reason": str(error)})
                 calls.append({"case_id": case["id"], "status": "error",
                               "duration_seconds": round(perf_counter() - call_started, 3)})
@@ -228,7 +228,7 @@ class AutomationService:
             "files": files,
             "diff": diff,
             "apply_command": "git apply --check proposta.diff && git apply proposta.diff" if diff else None,
-            "model": ollama_client.model if to_generate else None,
+            "model": get_llm_provider().model if to_generate else None,
             "duration_seconds": round(perf_counter() - started, 3),
         }
         self.store.save_proposal(proposal)

@@ -3,7 +3,7 @@
 **Versão do aplicativo:** `0.1.0`  
 **Data de consolidação:** 19/12/2026  
 **Commit de referência:** `2c36173` (`2026-12-18 22:55:00 -0300`)  
-**Status geral:** Fases 1 a 8 concluídas · **227 testes automatizados coletados** (`pytest --collect-only -q`)
+**Status geral:** Fases 1 a 8 concluídas · **234 testes automatizados coletados** (`pytest --collect-only -q`)
 
 > **Sobre este documento**  
 > Este arquivo compila e reconcilia todos os 16 documentos Markdown de `docs/` (`README.md` e `01` a `15`) com o histórico completo de commits do repositório Git (`0de90e4` → `2c36173`) e com o estado verificável do código (`app/core/config.py`, `app/storage/audit_store.py`, rotas FastAPI e suíte de testes).  
@@ -62,7 +62,7 @@ Construir um ecossistema local de agentes especializados em **Quality Assurance 
 | `SecurityTester` (regras AST, triagem, casos fixos, `qg-2`) | `SS-…`, `SF-…` | Implementado e validado |
 | `QAReviewer` (revisão de `AP-`, `TD-`, `BI-`, `SS-`, provas) | `RV-…` | Implementado e validado |
 | Persistência SQLite (`data/qa_orchestrator.db`) | 10 tabelas | Implementado |
-| Suíte automatizada (independente do Ollama) | **227 testes** (`testpaths = tests`) | Coletada e validada nas fases |
+| Suíte automatizada (independente do Ollama) | **234 testes** (`testpaths = tests`) | Coletada e validada nas fases |
 
 ### 1.4 Pendências e limitações conhecidas
 
@@ -70,14 +70,13 @@ Construir um ecossistema local de agentes especializados em **Quality Assurance 
 - **Redação no envio ao modelo:** a redação de segredos ocorre na leitura de arquivos, trechos e relatos, mas `POST /agents/qa-analyst/run` envia `project_context` ao modelo **sem** `redact_secrets` (`app/main.py`).
 - **Autenticação de usuários:** `requested_by` e `decided_by` são texto livre; ações sensíveis (aprovação de execução e descarte de achado de segurança) são protegidas apenas por `APPROVAL_TOKEN`.
 - **Isolamento por container ou namespace:** execuções da Fase 3 rodam sem container/namespace; testes podem acessar rede e sistema de arquivos (alterações no repositório são detectadas, não impedidas).
-- **Concorrência nas chamadas ao modelo:** execuções de comandos têm limite (`EXECUTION_MAX_CONCURRENCY`), mas chamadas ao Ollama não possuem fila/limite de concorrência.
 - **Ferramentas opcionais:** `ruff` e `mypy` constam na política da Fase 3, mas não estavam instalados no ambiente validado.
 - **Inspeção e Git:** detecção de frameworks baseada apenas em nomes de arquivos; leitor de metadados Git da Fase 2 não lê `packed-refs`.
 - **Redação de segredos:** baseada em padrões; formatos não previstos podem passar (mitigado por correções contínuas, ver Seção 3.2).
 - **Linguagens suportadas:** extração AST de unidades (Fase 5), regras de segurança (Fase 7b) e extração de funções (Fase 7/8) cobrem apenas código Python.
 - **Playwright:** cobre apenas endpoints (API de requisições síncrona), não interface com navegador.
 - **Desempenho em CPU:** com `qwen3:4b-instruct`, chamadas levam de ~10 s a vários minutos; revisão humana permanece obrigatória devido a alucinações/falsos alarmes ocasionais do modelo de 4B.
-- **Limites calibrados para um único modelo:** tamanhos de lote, trechos e tetos de saída estão fixos no código, calibrados para `qwen3:4b-instruct` em CPU; `/no_think` (específico do Qwen) está embutido nos prompts dos agentes.
+- **Limites calibrados para um único modelo:** tamanhos de lote, trechos e tetos de saída estão fixos no código, calibrados para `qwen3:4b-instruct` em CPU (perfis por modelo previstos na etapa 3 da adaptação a modelos locais).
 
 ---
 
@@ -128,7 +127,7 @@ Transversal: AuditLog (memória + log JSON + SQLite), Metrics (/metrics), Settin
 |---|---|---|
 | `app/main.py` | API principal, rotas base/repositório, orquestração dos lotes e `run()` com host/porta configuráveis. | `0de90e4`, `1965081`, `6c4f2a0`, `d90223f`, `7657e20` |
 | `app/core/config.py` | Configuração por ambiente (`Settings` via `pydantic-settings`). | `0de90e4` |
-| `app/core/ollama.py` | Cliente HTTP assíncrono para Ollama (`chat`, `health_check`, `response_schema`, `OllamaError`). | `0de90e4` |
+| `app/core/llm/` | Contrato comum dos provedores de modelo (`LLMProvider`, `LLMError`, `LLMUnavailableError`, limite de chamadas simultâneas), escolha do provedor (`factory.py`) e integração com o Ollama (`ollama.py`: `chat`, `health_check`, `response_schema`, `/no_think` só para a família Qwen3). Substituiu `app/core/ollama.py`. | `0de90e4` → etapa 1 da adaptação |
 | `app/core/audit.py` | Auditoria em log JSON persistida no `AuditStore`. | `0de90e4` |
 | `app/core/metrics.py` | Contadores e duração média das análises. | `0de90e4` |
 | `app/agents/qa_analyst.py` | Instruções e comportamento do `QAAnalyst`. | `0de90e4` |
@@ -191,7 +190,7 @@ O sistema pode analisar contexto, planejar tarefas e produzir recomendações. A
 | 6 | Exclusão de segredos antes de enviar conteúdo ao modelo | **Implementado (por padrões)** — ver Seção 3.2; reforçado nas Fases 7b e 8. |
 | 7 | Proteção contra prompt injection em conteúdo externo | **Parcial** — código, logs, commits e documentação marcados como dado não confiável no prompt; sem detecção ativa. |
 | 8 | Registro de solicitante, agente, ferramenta, argumentos, aprovação, resultado e timestamp | **Implementado** — persistido em SQLite (`audit_events`, `execution_requests`, `evidences` e tabelas de domínio). Solicitante/aprovador são texto livre (sem autenticação). |
-| 9 | Limites de CPU, memória, tempo, saída e concorrência | **Implementado para execuções** — timeout, `RLIMIT_AS`, `RLIMIT_CPU`, `RLIMIT_FSIZE`, saída limitada e `EXECUTION_MAX_CONCURRENCY`. Chamadas ao modelo têm timeout e limite de tokens, sem limite de concorrência. |
+| 9 | Limites de CPU, memória, tempo, saída e concorrência | **Implementado para execuções** — timeout, `RLIMIT_AS`, `RLIMIT_CPU`, `RLIMIT_FSIZE`, saída limitada e `EXECUTION_MAX_CONCURRENCY`. Chamadas ao modelo têm timeout, limite de tokens e limite de chamadas simultâneas (`LLM_MAX_CONCURRENCY`, padrão 1; as excedentes esperam na fila). |
 | 10 | Evidências vinculadas a toda conclusão sobre execução/análise | **Implementado** — evidências `EV-…` com `execution_facts` determinísticos; checagem de citações em análises de execução, Bug Investigator (`BI-…`) e QA Reviewer (`RV-…`). |
 
 ### 3.2 Proteção e redação de segredos — Implementado
@@ -549,7 +548,7 @@ ollama pull qwen3:4b-instruct
 python -m app.main                  # usa API_HOST e API_PORT do .env (padrão 127.0.0.1:8000)
 # ou em desenvolvimento:
 uvicorn app.main:app --host 127.0.0.1 --port 8002 --reload
-pytest -q                           # suíte offline (227 testes)
+pytest -q                           # suíte offline (234 testes)
 ```
 
 > **Observação sobre portas:** a porta `8000` estava ocupada por outra aplicação durante validações locais; por isso os exemplos operacionais usam `8002` (padrão de `API_PORT` continua `8000`).
@@ -559,6 +558,8 @@ pytest -q                           # suíte offline (227 testes)
 | Variável | Padrão em `config.py` | Observação |
 |---|---|---|
 | `APP_NAME` / `APP_VERSION` | `QA Agent Ecosystem` / `0.1.0` | Metadados da API |
+| `LLM_PROVIDER` | `ollama` | Provedor de modelo; por enquanto só `ollama` (valor inválido impede a API de iniciar) |
+| `LLM_MAX_CONCURRENCY` | `1` | Chamadas simultâneas ao modelo; as excedentes esperam na fila |
 | `OLLAMA_BASE_URL` | `http://127.0.0.1:11434` | Endereço local do Ollama |
 | `OLLAMA_MODEL` | `qwen3:4b-instruct` | Modelo padrão |
 | `OLLAMA_TIMEOUT_SECONDS` | `240.0` (`.env.example`: `600`) | Recomendado `600` em CPU |

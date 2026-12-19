@@ -8,7 +8,7 @@ from fastapi.responses import PlainTextResponse
 from pydantic import BaseModel, Field, model_validator
 
 from app.core.metrics import metrics
-from app.core.ollama import OllamaError
+from app.core.llm import LLMError
 from app.investigation.service import BugInvestigationService, InvestigatorUnavailableError
 from app.repositories.inspector import RepositoryAccessError
 
@@ -62,7 +62,7 @@ async def create_bug_investigation(body: BugInvestigationCreate, response: Respo
     except InvestigatorUnavailableError as error:
         metrics.finish(started_at, success=False)
         raise HTTPException(status_code=503, detail=str(error)) from error
-    except OllamaError as error:
+    except LLMError as error:
         metrics.finish(started_at, success=False)
         raise HTTPException(status_code=502, detail=f"Falha ao consultar o modelo: {error}") from error
     metrics.finish(started_at, success=True)

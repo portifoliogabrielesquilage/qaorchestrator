@@ -17,7 +17,7 @@ from app.api import security_scans as security_scans_api
 from app.core.audit import audit_log
 from app.core.config import settings
 from app.core.metrics import metrics
-from app.core.ollama import OllamaError, ollama_client
+from app.core.llm import LLMError, get_llm_provider
 from app.execution.container import (
     build_approval_service,
     build_automation_service,
@@ -109,7 +109,7 @@ async def root() -> dict[str, str]:
 
 @app.get("/health")
 async def health() -> dict[str, str]:
-    ollama_available = await ollama_client.health_check()
+    ollama_available = await get_llm_provider().health_check()
     return {
         "api": "online",
         "ollama": "online" if ollama_available else "offline",
@@ -218,7 +218,7 @@ async def analyze_repository(
         )
         raise HTTPException(status_code=400, detail="Falha ao ler o repositório.") from error
 
-    if not await ollama_client.health_check():
+    if not await get_llm_provider().health_check():
         metrics.finish(started_at, success=False)
         audit_log.record(
             request_id=request_id,
@@ -305,7 +305,7 @@ async def analyze_repository(
                 consolidation_blocks += 1
                 consolidated_parts.append(part.strip())
             result = "\n\n".join(consolidated_parts)
-    except OllamaError as error:
+    except LLMError as error:
         metrics.finish(started_at, success=False)
         audit_log.record(
             request_id=request_id,
@@ -344,7 +344,7 @@ async def run_qa_analysis(
     started_at = metrics.start()
     response.headers["X-Request-ID"] = request_id
 
-    if not await ollama_client.health_check():
+    if not await get_llm_provider().health_check():
         metrics.finish(started_at, success=False)
         audit_log.record(
             request_id=request_id,
@@ -360,7 +360,7 @@ async def run_qa_analysis(
             project_context=request.project_context,
             objective=request.objective,
         )
-    except OllamaError as error:
+    except LLMError as error:
         metrics.finish(started_at, success=False)
         audit_log.record(
             request_id=request_id,

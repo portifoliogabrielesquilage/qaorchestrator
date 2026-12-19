@@ -3,7 +3,7 @@
 import json
 from typing import Any
 
-from app.core.ollama import ollama_client
+from app.core.llm import get_llm_provider
 from app.test_design.units import CodeUnit
 
 CASE_TYPES = ["positivo", "negativo", "borda"]
@@ -119,8 +119,8 @@ Regras:
             )
         else:
             instruction = f"Desenhe até {max_cases_per_unit} casos de teste por unidade."
-        user_prompt = "/no_think\n" + instruction + "\n" + json.dumps(payload, ensure_ascii=False)
-        return await ollama_client.chat(
+        user_prompt = instruction + "\n" + json.dumps(payload, ensure_ascii=False)
+        return await get_llm_provider().chat(
             system_prompt=self.SYSTEM_PROMPT,
             user_prompt=user_prompt,
             max_output_tokens=PER_TYPE_MAX_OUTPUT_TOKENS if case_type else BATCH_MAX_OUTPUT_TOKENS,

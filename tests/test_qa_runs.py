@@ -181,7 +181,7 @@ async def create_run(c: AsyncClient, repo: Path, **extra) -> dict:
 async def test_full_run_pass_with_human_approval(repo: Path) -> None:
     before = sorted(p.relative_to(repo).as_posix() for p in repo.rglob("*"))
     with (
-        patch("app.orchestration.orchestrator.ollama_client.health_check", new_callable=AsyncMock) as check,
+        patch("app.core.llm.llm_provider.health_check", new_callable=AsyncMock) as check,
         patch("app.orchestration.orchestrator.qa_analyst.analyze", new_callable=AsyncMock) as analyze,
     ):
         check.return_value = True
@@ -202,7 +202,7 @@ async def test_full_run_pass_with_human_approval(repo: Path) -> None:
 
             final_text = "## Resumo da análise\n- [evidência: {}] pytest: passed"
             with (
-                patch("app.execution.evidence_analysis.ollama_client.health_check", new_callable=AsyncMock) as c2,
+                patch("app.core.llm.llm_provider.health_check", new_callable=AsyncMock) as c2,
                 patch("app.execution.evidence_analysis.qa_analyst.analyze", new_callable=AsyncMock) as a2,
             ):
                 c2.return_value = True
@@ -234,7 +234,7 @@ async def test_full_run_pass_with_human_approval(repo: Path) -> None:
 
 @pytest.mark.asyncio
 async def test_run_continues_without_model(repo: Path) -> None:
-    with patch("app.orchestration.orchestrator.ollama_client.health_check", new_callable=AsyncMock) as check:
+    with patch("app.core.llm.llm_provider.health_check", new_callable=AsyncMock) as check:
         check.return_value = False
         async with client() as c:
             run = await create_run(c, repo, include_final_analysis=False)

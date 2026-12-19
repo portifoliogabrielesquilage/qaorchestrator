@@ -17,7 +17,7 @@ from typing import Any
 
 from app.agents.qa_analyst import qa_analyst
 from app.core.audit import AuditLog
-from app.core.ollama import OllamaError, ollama_client
+from app.core.llm import LLMError, get_llm_provider
 from app.execution.approvals import ApprovalService, ApprovalStateError
 from app.execution.evidence_analysis import (
     OllamaUnavailableError,
@@ -397,7 +397,7 @@ class QAOrchestrator:
         self, run: dict[str, Any], summary: dict[str, Any]
     ) -> tuple[str | None, str | None]:
         try:
-            if not await ollama_client.health_check():
+            if not await get_llm_provider().health_check():
                 return None, "Ollama indisponível; plano gerado apenas pelo inventário."
             text = await qa_analyst.analyze(
                 project_name=run["project_name"],
@@ -415,7 +415,7 @@ class QAOrchestrator:
                 max_output_tokens=CONTEXT_ANALYSIS_MAX_TOKENS,
             )
             return text, None
-        except OllamaError as error:
+        except LLMError as error:
             return None, f"Falha na análise de contexto: {error}"
 
     async def _final_analysis(
@@ -432,7 +432,7 @@ class QAOrchestrator:
                     "note": "O veredito é determinístico; não o altere, apenas explique.",
                 },
             )
-        except (OllamaUnavailableError, OllamaError) as error:
+        except (OllamaUnavailableError, LLMError) as error:
             return {"error": str(error)}
         return {
             **{k: v for k, v in result.items() if k != "structured_analysis"},

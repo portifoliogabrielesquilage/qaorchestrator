@@ -19,7 +19,7 @@ async def test_root() -> None:
 
 @pytest.mark.asyncio
 async def test_health_reports_ollama_status() -> None:
-    with patch("app.main.ollama_client.health_check", new_callable=AsyncMock) as check:
+    with patch("app.core.llm.llm_provider.health_check", new_callable=AsyncMock) as check:
         check.return_value = True
         async with AsyncClient(
             transport=ASGITransport(app=app), base_url="http://test"
@@ -33,7 +33,7 @@ async def test_health_reports_ollama_status() -> None:
 @pytest.mark.asyncio
 async def test_qa_analysis_returns_model_result() -> None:
     with (
-        patch("app.main.ollama_client.health_check", new_callable=AsyncMock) as check,
+        patch("app.core.llm.llm_provider.health_check", new_callable=AsyncMock) as check,
         patch("app.main.qa_analyst.analyze", new_callable=AsyncMock) as analyze,
     ):
         check.return_value = True
@@ -59,7 +59,7 @@ async def test_qa_analysis_returns_model_result() -> None:
 
 @pytest.mark.asyncio
 async def test_qa_analysis_returns_503_when_ollama_is_offline() -> None:
-    with patch("app.main.ollama_client.health_check", new_callable=AsyncMock) as check:
+    with patch("app.core.llm.llm_provider.health_check", new_callable=AsyncMock) as check:
         check.return_value = False
         async with AsyncClient(
             transport=ASGITransport(app=app), base_url="http://test"
@@ -102,7 +102,7 @@ async def test_repository_analyze_sends_controlled_context_to_agent(tmp_path) ->
     repository_inspector.allowed_roots = [tmp_path]
     (tmp_path / "README.md").write_text("Projeto local", encoding="utf-8")
     with (
-        patch("app.main.ollama_client.health_check", new_callable=AsyncMock) as check,
+        patch("app.core.llm.llm_provider.health_check", new_callable=AsyncMock) as check,
         patch("app.main.qa_analyst.analyze", new_callable=AsyncMock) as analyze,
     ):
         check.return_value = True
@@ -138,7 +138,7 @@ async def test_repository_analyze_consolidates_multiple_batches(tmp_path) -> Non
     (tmp_path / "one.md").write_text("a" * 3500, encoding="utf-8")
     (tmp_path / "two.md").write_text("b" * 3500, encoding="utf-8")
     with (
-        patch("app.main.ollama_client.health_check", new_callable=AsyncMock) as check,
+        patch("app.core.llm.llm_provider.health_check", new_callable=AsyncMock) as check,
         patch("app.main.qa_analyst.analyze", new_callable=AsyncMock) as analyze,
     ):
         check.return_value = True
@@ -179,7 +179,7 @@ async def test_repository_analyze_returns_503_when_ollama_is_offline(tmp_path) -
     repository_inspector.allowed_roots = [tmp_path]
     (tmp_path / "README.md").write_text("Projeto", encoding="utf-8")
     with (
-        patch("app.main.ollama_client.health_check", new_callable=AsyncMock) as check,
+        patch("app.core.llm.llm_provider.health_check", new_callable=AsyncMock) as check,
         patch("app.main.qa_analyst.analyze", new_callable=AsyncMock) as analyze,
     ):
         check.return_value = False

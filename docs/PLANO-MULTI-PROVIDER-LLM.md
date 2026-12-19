@@ -240,16 +240,16 @@ Ficam **neste** plano: o semáforo de concorrência das chamadas ao modelo e o r
 1. **Transporte HTTP:** usar **`httpx` direto** em cada arquivo (recomendado: zero novas dependências, contrato HTTP explícito, mocks simples) ou SDKs oficiais (`openai`, `anthropic`, `google-genai`)?
 2. **Granularidade inicial:** começar apenas com **seleção global via `.env`** (recomendado) ou já incluir override por agente / por requisição?
 3. **Health check em providers remotos:** validar apenas configuração + cache de `/models` leve (sem gerar custo de tokens) para evitar gasto e latência a cada chamada?
-4. **Compatibilidade de nomes:** manter alias temporário `OllamaError = LLMError` e wrapper em `app/core/ollama.py` durante a transição ou migrar todas as referências de uma só vez? *(Recomendado: alias temporário; 8 arquivos de teste simulam `ollama_client` diretamente.)*
+4. **Compatibilidade de nomes:** manter alias temporário `OllamaError = LLMError` e wrapper em `app/core/ollama.py` durante a transição ou migrar todas as referências de uma só vez? *(Decidido na etapa 1: migração de uma vez, sem alias.)*
 5. **Chave da API Gemini:** a assinatura "Google Gemini Pro" (app) não inclui chave da API Gemini, que é cobrada à parte no Google AI Studio. Confirmar antes do adaptador `gemini.py`.
 
 ---
 
 ## 11. Plano de implementação incremental
 
-Cada passo deve manter os **227 testes** verdes (com mocks HTTP — sem chave real e sem Ollama):
+Cada passo deve manter a suíte inteira verde (com mocks HTTP — sem chave real e sem Ollama):
 
-1. **Núcleo agnóstico + `OllamaProvider`:** criar `app/core/llm/{__init__,base,factory,ollama}.py` com `ProviderProfile`, `asyncio.Semaphore` e injeção de `/no_think` isolada em `ollama.py`.
+1. **Núcleo agnóstico + `OllamaProvider`** — *implementado (etapa 1)*: `app/core/llm/{__init__,base,factory,ollama}.py`, limite de chamadas simultâneas (`LLM_MAX_CONCURRENCY`), `/no_think` só em `ollama.py` (família Qwen3, desligado com `OLLAMA_THINK=true`) e os 6 agentes e serviços usando `get_llm_provider()`/`LLMError`. `app/core/ollama.py` foi removido sem alias: os testes simulavam o modelo por caminhos de módulo que mudaram de qualquer forma. O `ProviderProfile` ficou para o passo 5.
 2. **Desacoplamento dos 6 agentes, serviços e APIs:** remover `/no_think` dos agentes; trocar imports de `ollama_client`/`OllamaError` para `get_llm_provider()`/`LLMError`/`LLMUnavailableError`; redação num ponto único do envio (Seção 8.1, item 1); adicionar `provider`/`model`/`is_remote` em `/health` e na auditoria, com migração do SQLite (Seção 8.1, item 2).
 3. **Configuração e opt-in remoto:** adicionar `LLM_*`, `ALLOW_REMOTE_LLM=false` e chaves `*_API_KEY` em `config.py` e `.env.example`; testar bloqueio fechado de providers remotos.
 4. **Adaptadores distintos + testes unitários com mock HTTP** (Gemini primeiro, conforme decisão):

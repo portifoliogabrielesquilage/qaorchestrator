@@ -20,7 +20,7 @@ from app.agents.qa_reviewer import ADHERENCE, CASE_ASSESSMENT, SS_ASSESSMENT, qa
 from app.automation.codegen import GeneratedCodeError, assemble_file, new_file_diff
 from app.automation.service import TestGenerator
 from app.core.audit import AuditLog
-from app.core.ollama import OllamaError, ollama_client
+from app.core.llm import LLMError, get_llm_provider
 from app.investigation.collector import _enclosing_range
 from app.investigation.service import CODE_CITATION, check_citations, split_sections
 from app.repositories.inspector import RepositoryInspector
@@ -119,7 +119,7 @@ class ReviewService:
         }
         if kind not in handlers:
             raise ValueError(f"Tipo de alvo não suportado: '{kind}'. Use AP-, TD-, BI- ou SS-.")
-        if use_model and not await ollama_client.health_check():
+        if use_model and not await get_llm_provider().health_check():
             raise ReviewerUnavailableError("Ollama não está disponível.")
         review_id = f"RV-{uuid.uuid4().hex[:12]}"
         review = await handlers[kind](review_id, target_id, use_model, suggest_fixes and use_model)
@@ -129,7 +129,7 @@ class ReviewService:
             "target_kind": kind,
             "requested_by": requested_by,
             "options": {"use_model": use_model, "suggest_fixes": suggest_fixes},
-            "model": ollama_client.model if use_model else None,
+            "model": get_llm_provider().model if use_model else None,
             "duration_seconds": round(perf_counter() - started, 3),
         })
         review["summary"]["by_verdict"] = verdict_counts(review["items"])
@@ -194,7 +194,7 @@ class ReviewService:
                     model = parse_model_review(await qa_reviewer.review_test(
                         case=case, unit=unit, test_code=code, rule_issues=[i["message"] for i in rule_issues],
                     ))
-                except (OllamaError, ValueError) as error:
+                except (LLMError, ValueError) as error:
                     errors.append({"item": case["id"], "stage": "revisão", "error": str(error)})
             verdict, source_of_verdict = combine_verdict(rule_issues, model)
             item = {
@@ -266,7 +266,7 @@ class ReviewService:
         try:
             raw = await generator.write(case, unit, framework, review_feedback=feedback, previous_code=code)
             fixed = generator.validate(raw, case, unit, framework)
-        except (OllamaError, GeneratedCodeError) as error:
+        except (LLMError, GeneratedCodeError) as error:
             errors.append({"item": case["id"], "stage": "correção", "error": str(error)})
             return {"status": "descartada", "reason": f"correção não passou na validação: {error}",
                     "code": None, "issues_after": []}, None
@@ -308,7 +308,7 @@ class ReviewService:
                     model = parse_model_review(await qa_reviewer.review_case(
                         case=case, unit=unit, unit_code=unit_code, rule_issues=[i["message"] for i in rule_issues],
                     ), field="assessment", allowed=CASE_ASSESSMENT)
-                except (OllamaError, ValueError) as error:
+                except (LLMError, ValueError) as error:
                     errors.append({"item": case["id"], "stage": "revisão", "error": str(error)})
             verdict, source_of_verdict = combine_verdict(rule_issues, model)
             item = {
@@ -373,7 +373,7 @@ class ReviewService:
             data = _json(await qa_reviewer.rewrite_case(case=case, unit=unit, unit_code=unit_code, problems=problems))
             if not isinstance(data, dict) or not str(data.get("title", "")).strip() or not data.get("steps"):
                 raise ValueError("reescrita sem título ou passos")
-        except (OllamaError, ValueError) as error:
+        except (LLMError, ValueError) as error:
             errors.append({"item": case["id"], "stage": "reescrita", "error": str(error)})
             return {"status": "descartada", "reason": f"reescrita inválida: {error}", "case": None, "issues_after": []}
         new_case = {**case}
@@ -471,7 +471,7 @@ class ReviewService:
                     flagged.setdefault(index, {"section": section, "text": text, "issues": [], "model": []})
                     flagged[index]["model"].append(problem)
                 overall["issues"] = unmapped[:4]
-            except (OllamaError, ValueError) as error:
+            except (LLMError, ValueError) as error:
                 errors.append({"item": investigation_id, "stage": "revisão", "error": str(error)})
 
         items: list[dict[str, Any]] = []
@@ -550,7 +550,7 @@ class ReviewService:
             ))
             if not isinstance(data, dict) or data.get("action") not in {"reescrever", "remover"}:
                 raise ValueError("resposta sem 'action' válida")
-        except (OllamaError, ValueError) as error:
+        except (LLMError, ValueError) as error:
             errors.append({"item": item_id, "stage": "reescrita", "error": str(error)})
             return {"status": "descartada", "reason": f"reescrita inválida: {error}", "text": None, "issues_after": []}
         if data["action"] == "remover":
@@ -631,7 +631,7 @@ class ReviewService:
                     model = scrub(parse_finding_review(await qa_reviewer.review_finding(
                         finding=redact_finding(finding, files), code=code, rule_issues=[i["message"] for i in rule_issues],
                     ), finding, files), secret_literals(finding, files))
-                except (OllamaError, ValueError) as error:
+                except (LLMError, ValueError) as error:
                     errors.append({"item": finding["id"], "stage": "revisão", "error": str(error)})
             verdict, source_of_verdict = combine_verdict(rule_issues, model)
             item = {
@@ -692,7 +692,7 @@ class ReviewService:
             fix = RepositoryInspector.redact_secrets(str((data or {}).get("fix", "")).strip())[:800]
             if not fix:
                 raise ValueError("correção vazia")
-        except (OllamaError, ValueError, AttributeError) as error:
+        except (LLMError, ValueError, AttributeError) as error:
             errors.append({"item": finding["id"], "stage": "reescrita", "error": str(error)})
             return finding, {"status": "descartada", "reason": f"reescrita inválida: {error}", "fix": None}
         candidate = {**finding, "triage": {**finding["triage"], "fix": fix}}

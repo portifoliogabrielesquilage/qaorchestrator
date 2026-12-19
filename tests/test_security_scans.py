@@ -299,8 +299,8 @@ def fake_triage(*, system_prompt: str, user_prompt: str, max_output_tokens: int,
 async def test_api_end_to_end_with_cases_dismissal_and_qa_run_link(repo: Path, tmp_path: Path) -> None:
     async with client() as c:
         with (
-            patch("app.security.service.ollama_client.health_check", new_callable=AsyncMock) as check,
-            patch("app.agents.security_tester.ollama_client.chat", new_callable=AsyncMock) as chat,
+            patch("app.core.llm.llm_provider.health_check", new_callable=AsyncMock) as check,
+            patch("app.core.llm.llm_provider.chat", new_callable=AsyncMock) as chat,
         ):
             check.return_value = True
             chat.side_effect = fake_triage
@@ -358,7 +358,7 @@ async def test_api_end_to_end_with_cases_dismissal_and_qa_run_link(repo: Path, t
 @pytest.mark.asyncio
 async def test_api_without_triage_and_errors(repo: Path, tmp_path: Path) -> None:
     async with client() as c:
-        with patch("app.agents.security_tester.ollama_client.chat", new_callable=AsyncMock) as chat:
+        with patch("app.core.llm.llm_provider.chat", new_callable=AsyncMock) as chat:
             offline = await c.post(
                 "/security-scans",
                 json={"repository_path": str(repo), "requested_by": "ana", "triage": False, "generate_cases": False},
@@ -368,7 +368,7 @@ async def test_api_without_triage_and_errors(repo: Path, tmp_path: Path) -> None
             "/security-scans", json={"repository_path": str(repo), "requested_by": "ana", "paths": ["../x"], "triage": False}
         )
         missing = await c.get("/security-scans/SS-000000000000")
-        with patch("app.security.service.ollama_client.health_check", new_callable=AsyncMock) as check:
+        with patch("app.core.llm.llm_provider.health_check", new_callable=AsyncMock) as check:
             check.return_value = False
             down = await c.post("/security-scans", json={"repository_path": str(repo), "requested_by": "ana"})
 
@@ -410,8 +410,8 @@ async def test_truncated_batch_is_retried_one_finding_at_a_time(repo: Path) -> N
 
     async with client() as c:
         with (
-            patch("app.security.service.ollama_client.health_check", new_callable=AsyncMock) as check,
-            patch("app.agents.security_tester.ollama_client.chat", side_effect=flaky),
+            patch("app.core.llm.llm_provider.health_check", new_callable=AsyncMock) as check,
+            patch("app.core.llm.llm_provider.chat", side_effect=flaky),
         ):
             check.return_value = True
             created = await c.post(

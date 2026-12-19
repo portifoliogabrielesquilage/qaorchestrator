@@ -7,7 +7,7 @@ from typing import Any
 
 from app.agents.case_designer import CASE_TYPES, PRIORITIES, case_designer
 from app.core.audit import AuditLog
-from app.core.ollama import OllamaError, ollama_client
+from app.core.llm import LLMError, get_llm_provider
 from app.repositories.inspector import RepositoryInspector
 from app.storage.audit_store import TestDesignStore
 from app.test_design.units import CodeUnit, batch_units, extract_units
@@ -225,7 +225,7 @@ class TestDesignService:
             calls = [(batch, None) for batch in batch_units(extraction.units)]
         call_limit = max_cases_per_type if mode == "per_type" else max_cases_per_unit
 
-        if calls and not await ollama_client.health_check():
+        if calls and not await get_llm_provider().health_check():
             raise DesignerUnavailableError("Ollama não está disponível.")
 
         for number, (call_units, case_type) in enumerate(calls, start=1):
@@ -236,7 +236,7 @@ class TestDesignService:
                 raw = await case_designer.design(call_units, call_limit, case_type)
                 _, truncated = parse_model_output(raw)
                 accepted, refused = validate_cases(raw, call_units, call_limit, case_type)
-            except (OllamaError, BatchParseError) as error:
+            except (LLMError, BatchParseError) as error:
                 batch_errors.append({"batch": number, "unit_ids": unit_ids, "case_type": case_type, "error": str(error)})
                 calls_log.append({**log, "status": "error", "duration_seconds": round(perf_counter() - call_started, 3)})
                 continue
@@ -328,7 +328,7 @@ class TestDesignService:
             "batch_errors": batch_errors,
             "batch_warnings": batch_warnings,
             "generation_calls": calls_log,
-            "model": ollama_client.model if generate else None,
+            "model": get_llm_provider().model if generate else None,
             "duration_seconds": round(perf_counter() - started, 3),
         }
         self.store.save_design(design)

@@ -7,7 +7,7 @@ from typing import Any
 
 from app.agents.bug_investigator import SECTIONS, bug_investigator
 from app.core.audit import AuditLog
-from app.core.ollama import ollama_client
+from app.core.llm import get_llm_provider
 from app.investigation.collector import InvestigationContext, collect_context
 from app.repositories.inspector import RepositoryInspector
 from app.storage.audit_store import BugInvestigationStore
@@ -115,7 +115,7 @@ class BugInvestigationService:
         started = perf_counter()
         context = collect_context(self.inspector, repository_path, description, test_output, logs)
         root = str(self.inspector.validate_path(repository_path))
-        if not await ollama_client.health_check():
+        if not await get_llm_provider().health_check():
             raise InvestigatorUnavailableError("Ollama não está disponível.")
 
         report = await bug_investigator.investigate(context_text=render_context(context))
@@ -133,7 +133,7 @@ class BugInvestigationService:
             "report": report,
             "sections": split_sections(report),
             "citation_check": citation_check,
-            "model": ollama_client.model,
+            "model": get_llm_provider().model,
             "duration_seconds": round(perf_counter() - started, 3),
         }
         self.store.save_investigation(investigation)

@@ -3,7 +3,7 @@
 import json
 from typing import Any
 
-from app.core.ollama import ollama_client
+from app.core.llm import get_llm_provider
 
 TEST_MAX_OUTPUT_TOKENS = 900
 
@@ -114,9 +114,9 @@ Regras:
                 "Reescreva o teste do caso abaixo corrigindo TODOS os problemas em "
                 "revisao.problemas_encontrados. Mantenha o que estava certo."
             )
-        return await ollama_client.chat(
+        return await get_llm_provider().chat(
             system_prompt=self.SYSTEM_PROMPT,
-            user_prompt=f"/no_think\n{instruction}\n"
+            user_prompt=f"{instruction}\n"
             + json.dumps(context, ensure_ascii=False),
             max_output_tokens=TEST_MAX_OUTPUT_TOKENS,
             response_schema=RESPONSE_SCHEMA,

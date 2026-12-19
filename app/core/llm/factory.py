@@ -1,0 +1,26 @@
+"""Escolhe o provedor de modelo a partir da configuração."""
+
+from app.core.config import Settings, settings
+from app.core.llm.base import LLMProvider
+from app.core.llm.ollama import OllamaProvider
+
+SUPPORTED_PROVIDERS = ("ollama",)
+
+
+def create_llm_provider(config: Settings) -> LLMProvider:
+    name = config.LLM_PROVIDER.strip().lower()
+    if name == "ollama":
+        return OllamaProvider(max_concurrency=config.LLM_MAX_CONCURRENCY)
+    raise ValueError(
+        f"LLM_PROVIDER não suportado: {config.LLM_PROVIDER!r}. "
+        f"Disponíveis: {', '.join(SUPPORTED_PROVIDERS)}."
+    )
+
+
+# Criado na importação: configuração inválida falha ao iniciar a API,
+# não no meio de uma análise.
+llm_provider: LLMProvider = create_llm_provider(settings)
+
+
+def get_llm_provider() -> LLMProvider:
+    return llm_provider

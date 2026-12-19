@@ -8,7 +8,7 @@ dele não altera a severidade nem o Quality Gate.
 import json
 from typing import Any
 
-from app.core.ollama import ollama_client
+from app.core.llm import get_llm_provider
 
 ASSESSMENTS = ["provavel", "possivel_falso_positivo", "incerto"]
 # Validação real: 3 achados em 900 tokens cortaram o JSON no meio.
@@ -86,9 +86,9 @@ Regras:
             ],
         }
         user_prompt = (
-            "/no_think\nAvalie cada achado abaixo.\n" + json.dumps(payload, ensure_ascii=False)
+            "Avalie cada achado abaixo.\n" + json.dumps(payload, ensure_ascii=False)
         )
-        return await ollama_client.chat(
+        return await get_llm_provider().chat(
             system_prompt=self.SYSTEM_PROMPT,
             user_prompt=user_prompt,
             max_output_tokens=TRIAGE_MAX_OUTPUT_TOKENS,

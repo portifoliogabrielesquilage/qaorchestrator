@@ -11,7 +11,7 @@ from pydantic import BaseModel, Field
 from app.core.audit import audit_log
 from app.core.config import settings
 from app.core.metrics import metrics
-from app.core.ollama import OllamaError
+from app.core.llm import LLMError
 from app.execution.approvals import (
     ApprovalService,
     ApprovalStateError,
@@ -298,7 +298,7 @@ async def analyze_evidences_endpoint(
     started_at = metrics.start()
     try:
         result = await analyze_evidences(body.project_name, body.objective, evidences)
-    except (OllamaUnavailableError, OllamaError) as error:
+    except (OllamaUnavailableError, LLMError) as error:
         metrics.finish(started_at, success=False)
         unavailable = isinstance(error, OllamaUnavailableError)
         audit_log.record(

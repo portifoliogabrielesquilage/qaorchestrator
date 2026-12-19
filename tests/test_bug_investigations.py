@@ -200,8 +200,8 @@ def client() -> AsyncClient:
 async def test_api_end_to_end(repo: Path) -> None:
     async with client() as c:
         with (
-            patch("app.investigation.service.ollama_client.health_check", new_callable=AsyncMock) as check,
-            patch("app.agents.bug_investigator.ollama_client.chat", new_callable=AsyncMock) as chat,
+            patch("app.core.llm.llm_provider.health_check", new_callable=AsyncMock) as check,
+            patch("app.core.llm.llm_provider.chat", new_callable=AsyncMock) as chat,
         ):
             check.return_value = True
             chat.return_value = REPORT.format(commit="abc1234")
@@ -236,7 +236,7 @@ async def test_api_errors(repo: Path, tmp_path: Path) -> None:
             json={"repository_path": str(tmp_path), "requested_by": "ana", "description": "erro"},
         )
         missing = await c.get("/bug-investigations/BI-000000000000")
-        with patch("app.investigation.service.ollama_client.health_check", new_callable=AsyncMock) as check:
+        with patch("app.core.llm.llm_provider.health_check", new_callable=AsyncMock) as check:
             check.return_value = False
             down = await c.post(
                 "/bug-investigations",

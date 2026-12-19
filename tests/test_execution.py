@@ -366,7 +366,7 @@ async def test_evidence_analysis_links_conclusions_to_evidence(repo: Path) -> No
         evidence_id = (await client.post(f"/executions/requests/{request_id}/run")).json()["evidence"]["id"]
 
         with (
-            patch("app.execution.evidence_analysis.ollama_client.health_check", new_callable=AsyncMock) as check,
+            patch("app.core.llm.llm_provider.health_check", new_callable=AsyncMock) as check,
             patch("app.execution.evidence_analysis.qa_analyst.analyze", new_callable=AsyncMock) as analyze,
         ):
             check.return_value = True

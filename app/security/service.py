@@ -8,7 +8,7 @@ from typing import Any
 
 from app.agents.security_tester import security_tester
 from app.core.audit import AuditLog
-from app.core.ollama import OllamaError, ollama_client
+from app.core.llm import LLMError, get_llm_provider
 from app.repositories.inspector import RepositoryInspector
 from app.security.rules import SEVERITIES, SEVERITY_ORDER, code_excerpt, scan_repository
 from app.storage.audit_store import SecurityScanStore
@@ -315,7 +315,7 @@ class SecurityScanService:
         triage_calls: list[dict[str, Any]] = []
         candidates = [f for f in findings if f["rule"] not in UNTRIAGED_RULES]
         to_triage = sorted(candidates, key=lambda f: SEVERITY_ORDER[f["severity"]])[:max_triage] if triage else []
-        if to_triage and not await ollama_client.health_check():
+        if to_triage and not await get_llm_provider().health_check():
             raise SecurityTesterUnavailableError("Ollama não está disponível.")
         batches = [to_triage[i:i + TRIAGE_BATCH] for i in range(0, len(to_triage), TRIAGE_BATCH)]
         while batches:
@@ -324,7 +324,7 @@ class SecurityScanService:
             call_started = perf_counter()
             try:
                 assessments = parse_triage(await security_tester.triage(batch), ids)
-            except (OllamaError, ValueError) as error:
+            except (LLMError, ValueError) as error:
                 triage_calls.append({"finding_ids": ids, "status": "error", "error": str(error),
                                      "duration_seconds": round(perf_counter() - call_started, 3)})
                 if isinstance(error, ValueError) and len(batch) > 1:
@@ -379,7 +379,7 @@ class SecurityScanService:
             "cases_skipped": cases_skipped,
             "triage_errors": triage_errors,
             "triage_calls": triage_calls,
-            "model": ollama_client.model if to_triage else None,
+            "model": get_llm_provider().model if to_triage else None,
             "duration_seconds": round(perf_counter() - started, 3),
         }
         self.store.save_scan(scan)

@@ -4,7 +4,7 @@ import json
 from typing import Any
 
 from app.agents.qa_analyst import qa_analyst
-from app.core.ollama import ollama_client
+from app.core.llm import get_llm_provider
 from app.schemas.qa_analysis import parse_qa_analysis
 
 EVIDENCE_OUTPUT_TAIL_BYTES = 3_000
@@ -44,8 +44,8 @@ async def analyze_evidences(
     evidences: list[dict[str, Any]],
     extra_facts: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Envia as evidências ao QAAnalyst. Lança OllamaUnavailableError ou OllamaError."""
-    if not await ollama_client.health_check():
+    """Envia as evidências ao QAAnalyst. Lança OllamaUnavailableError ou LLMError."""
+    if not await get_llm_provider().health_check():
         raise OllamaUnavailableError("Ollama não está disponível.")
 
     evidence_ids = [e["id"] for e in evidences]

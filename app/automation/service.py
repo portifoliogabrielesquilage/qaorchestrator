@@ -23,7 +23,7 @@ from app.automation.codegen import (
 from app.core.audit import AuditLog
 from app.core.ollama import OllamaError, ollama_client
 from app.repositories.inspector import RepositoryInspector
-from app.storage.audit_store import AutomationProposalStore
+from app.storage.audit_store import AutomationProposalStore, ReviewStore
 
 logger = logging.getLogger("qa_agent.automation")
 
@@ -89,7 +89,14 @@ class TestGenerator:
 class AutomationService:
     AGENT = "automation-engineer"
 
-    def __init__(self, store: AutomationProposalStore, inspector: RepositoryInspector, audit: AuditLog) -> None:
+    def __init__(
+        self,
+        store: AutomationProposalStore,
+        inspector: RepositoryInspector,
+        audit: AuditLog,
+        reviews: ReviewStore | None = None,
+    ) -> None:
+        self.reviews = reviews
         self.store = store
         self.inspector = inspector
         self.audit = audit
@@ -120,6 +127,12 @@ class AutomationService:
         root = generator.root
         units = {u["id"]: u for u in design["units"]}
 
+        # Só aviso: a decisão de automatizar um caso rejeitado é do QA.
+        rejected_in_review = self.reviews.rejected_cases(design_id) if self.reviews else {}
+        review_warnings = [
+            f"{cid} foi rejeitado na revisão {rejected_in_review[cid]}; confira o relatório antes de aplicar."
+            for cid in wanted if cid in rejected_in_review
+        ]
         proposal_id = f"AP-{uuid.uuid4().hex[:12]}"
         tests, rejected, calls = [], [], []
         selected = [cases_by_id[cid] for cid in wanted]
@@ -210,6 +223,7 @@ class AutomationService:
                 for t in tests
             ],
             "rejected": rejected,
+            "review_warnings": review_warnings,
             "generation_calls": calls,
             "files": files,
             "diff": diff,

@@ -704,3 +704,16 @@ class ReviewStore(AuditStore):
             | {"by_verdict": p["summary"]["by_verdict"]}
             for p in (json.loads(row["payload"]) for row in rows)
         ]
+
+    def rejected_cases(self, design_id: str) -> dict[str, str]:
+        """{case_id: review_id} dos casos rejeitados na revisão mais recente de cada caso do desenho."""
+        with self._connect() as connection:
+            rows = connection.execute(
+                "SELECT payload FROM reviews WHERE target_id = ? ORDER BY created_at DESC", (design_id,)
+            ).fetchall()
+        latest: dict[str, tuple[str, str]] = {}
+        for row in rows:
+            review = json.loads(row["payload"])
+            for item in review["items"]:
+                latest.setdefault(item["case_id"], (review["id"], item["verdict"]))
+        return {case_id: rid for case_id, (rid, verdict) in latest.items() if verdict == "rejeitar"}

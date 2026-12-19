@@ -73,6 +73,7 @@ def build_automation_service(approvals: ApprovalService) -> AutomationService:
         store=AutomationProposalStore(approvals.store.db_path),
         inspector=approvals.inspector,
         audit=audit_log,
+        reviews=ReviewStore(approvals.store.db_path),
     )
 
 

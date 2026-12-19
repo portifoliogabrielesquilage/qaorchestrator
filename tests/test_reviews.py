@@ -330,3 +330,119 @@ def test_declared_status_rule_checks_setup_calls(repo: Path) -> None:
         i for i in review_test(fn(error), case(expected_result="409"), UNIT_CREATE, routes)
         if i["rule"] != "declared-status-mismatch"
     ]
+
+
+# Etapa 2: casos ------------------------------------------------------------------------
+
+from app.review.cases import allowed_statuses, review_case, unit_source  # noqa: E402
+
+
+def case_rules(repo: Path, case_fields: dict, unit: dict) -> list[tuple[str, str]]:
+    from app.review.generated_tests import project_routes
+
+    routes = project_routes(repo, ["main.py", "pkg/items.py"])
+    unit_code, file_code = unit_source(repo, unit)
+    return [(i["rule"], i["severity"]) for i in review_case(case(**case_fields), unit, unit_code, file_code, routes)]
+
+
+def test_allowed_statuses_come_from_code_declaration_and_validation(repo: Path) -> None:
+    from app.review.generated_tests import project_routes
+
+    unit_code, file_code = unit_source(repo, UNIT_CREATE)
+    assert "def create_item" in unit_code
+    allowed = allowed_statuses(UNIT_CREATE, unit_code, file_code, project_routes(repo, ["main.py", "pkg/items.py"]))
+    assert allowed == {201, 409, 404, 422}  # 404 vem de um helper/rota do mesmo arquivo
+
+
+@pytest.mark.parametrize(("fields", "unit", "expected"), [
+    ({"expected_result": "Retorna 409 por nome duplicado", "preconditions": ["Item 'a' já cadastrado"]}, UNIT_CREATE, []),
+    ({"expected_result": "Erro 500 de banco de dados"}, UNIT_CREATE, [("contradicts-code", "rejeitar")]),
+    ({"expected_result": "Status 201 ou 503"}, UNIT_CREATE, [("contradicts-code", "ajustar")]),
+    ({"expected_result": "Lança DatabaseError"}, UNIT_CREATE, [("contradicts-code", "rejeitar")]),
+    ({"expected_result": "Lança KeyError se faltar o nome"}, UNIT_CREATE, []),  # implícita do Python
+    ({"expected_result": "Retorna 409 por nome duplicado"}, UNIT_CREATE, [("missing-precondition", "ajustar")]),
+    ({"expected_result": "Retorna 200 com o item 'a'", "unit_id": "U-002"}, UNIT_GET, [("missing-precondition", "ajustar")]),
+    ({"expected_result": "Item criado com sucesso", "preconditions": []}, UNIT_CREATE, [("unverifiable-expected", "ajustar")]),
+    ({"expected_result": "Status 413 para arquivo grande", "type": "seguranca"}, UNIT_CREATE, []),
+])
+def test_case_rules(repo: Path, fields: dict, unit: dict, expected: list) -> None:
+    assert case_rules(repo, fields, unit) == expected
+
+
+def save_design(root: Path, suffix: str) -> str:
+    design_id = f"TD-{suffix}"
+    reviews_api.service.artifacts.save_design({
+        "id": design_id, "repository_path": str(root), "requested_by": "ana", "status": "completed",
+        "summary": {"cases": 3}, "units": [UNIT_CREATE, UNIT_GET],
+        "cases": [
+            case(id="TC-001", unit_id="U-002", type="positivo", title="Buscar item", expected_result="Retorna 200 com o item"),
+            case(id="TC-002", unit_id="U-001", title="Erro de banco", expected_result="Erro 500 de banco de dados"),
+            case(id="TC-003", unit_id="U-002", title="Item inexistente", expected_result="Erro 404 não encontrado"),
+        ],
+    })
+    return design_id
+
+
+def case_model(*, system_prompt: str, user_prompt: str, max_output_tokens: int, response_schema: dict) -> str:
+    payload = json.loads(user_prompt.split("\n", 2)[2])
+    if "Avalia se um caso" in system_prompt:
+        assessment = "contradiz_codigo" if payload["caso"]["id"] == "TC-002" else "coerente"
+        return json.dumps({"assessment": assessment, "issues": [], "explanation": "e"})
+    assert "problemas" in payload
+    if payload["caso"]["id"] == "TC-001":
+        return json.dumps({"title": "Buscar item existente", "preconditions": ["Item 'a' criado previamente via POST"],
+                           "steps": ["GET /api/items/a"], "test_data": [], "expected_result": "Status 200 com name 'a'"})
+    return json.dumps({"title": "Erro de banco", "preconditions": [], "steps": ["POST /api/items"],
+                       "test_data": [], "expected_result": "Erro 500"})
+
+
+@pytest.mark.asyncio
+async def test_review_design_creates_corrected_design_and_warns_automation(repo: Path) -> None:
+    design_id = save_design(repo, "e5e5e5e5e5e5")
+    async with client() as c:
+        with (
+            patch("app.review.service.ollama_client.health_check", new_callable=AsyncMock) as check,
+            patch("app.agents.qa_reviewer.ollama_client.chat", new_callable=AsyncMock) as chat,
+        ):
+            check.return_value = True
+            chat.side_effect = case_model
+            created = await c.post("/reviews", json={"target_id": design_id, "requested_by": "ana"})
+        review = created.json()
+        corrected = await c.get(f"/test-designs/{review['summary']['corrected_design_id']}")
+        original = await c.get(f"/test-designs/{design_id}")
+        report = await c.get(f"/reviews/{review['id']}/report")
+        with (
+            patch("app.automation.service.ollama_client.health_check", new_callable=AsyncMock) as check2,
+            patch("app.agents.automation_engineer.ollama_client.chat", new_callable=AsyncMock) as chat2,
+        ):
+            check2.return_value = True
+            chat2.return_value = json.dumps(FIXED)
+            proposal = await c.post("/automation-proposals", json={
+                "design_id": design_id, "case_ids": ["TC-002", "TC-003"], "framework": "pytest", "requested_by": "ana"})
+
+    assert created.status_code == 201
+    verdicts = {i["case_id"]: (i["verdict"], i["suggestion"] and i["suggestion"]["status"]) for i in review["items"]}
+    assert verdicts == {"TC-001": ("ajustar", "aceita"), "TC-002": ("rejeitar", "descartada"), "TC-003": ("aprovado", None)}
+    assert review["summary"]["removed_cases"] == ["TC-002"]
+    assert chat.await_count == 5  # 3 revisões + 2 reescritas
+
+    body = corrected.json()
+    assert body["source"] == "qa-reviewer" and body["reviewed_from"] == design_id
+    assert [c["id"] for c in body["cases"]] == ["TC-001", "TC-003"]
+    assert body["cases"][0]["preconditions"] == ["Item 'a' criado previamente via POST"]
+    assert body["cases"][0]["review"] == {"review_id": review["id"], "verdict": "ajustar", "rewritten": True}
+    assert len(original.json()["cases"]) == 3  # original intacto
+    assert "desenho corrigido: TD-" in report.text and "Pré-condições: Item 'a' criado" in report.text
+
+    warnings = proposal.json()["review_warnings"]
+    assert warnings == [f"TC-002 foi rejeitado na revisão {review['id']}; confira o relatório antes de aplicar."]
+
+
+def test_status_reading_ignores_ids_and_update_conflict_needs_two_records(repo: Path) -> None:
+    assert expected_statuses("Status 200 com id 123 e item #404") == {200}
+    unit_put = {**UNIT_GET, "id": "U-003", "route": "PUT /api/items/{name}", "symbol": "get_item"}
+    one = {"expected_result": "Erro 409: nome já existe", "preconditions": ["Criar item 'a'"],
+           "steps": ["PUT /api/items/b com name 'a'"]}
+    two = {**one, "preconditions": ["Criar item 'a' e outro item 'b'"]}
+    assert ("missing-precondition", "ajustar") in case_rules(repo, one, unit_put)
+    assert ("missing-precondition", "ajustar") not in case_rules(repo, two, unit_put)

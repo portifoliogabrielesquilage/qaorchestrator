@@ -16,7 +16,7 @@ saem como sugestão.
 | Saída | Veredito por item (aprovado / ajustar / rejeitar) + correção sugerida |
 | Disparo | Sob demanda (`POST /reviews`); encadeamento automático fica para a Fase 9 |
 
-Entrega em etapas: **1. testes gerados (concluída)** · 2. casos · 3. relatórios.
+Entrega em etapas: **1. testes gerados (concluída)** · **2. casos (concluída)** · 3. relatórios.
 
 ## Etapa 1 — Revisão de testes gerados (`AP-…`)
 
@@ -48,11 +48,42 @@ proposta AP-… -> desenho TD-… (casos e unidades) -> rota resolvida com prefi
 | `swallowed-exception` / `sleep` | ajustar | try/except sem relançar; espera fixa |
 | `generation-warning` | ajustar | avisos da geração (ex.: TestClient sem `with`) |
 
+## Etapa 2 — Revisão de casos (`TD-…`)
+
+Escopo alinhado em 18/12/2026: caso que contradiz o código, pré-condição
+faltando e resultado não verificável; correção como **novo desenho TD**; o
+Automation Engineer só **avisa** ao automatizar caso rejeitado.
+
+```text
+desenho TD-… -> por caso: código da unidade e do arquivo lidos do repositório
+  -> regras + status declarados das rotas
+  -> opinião do modelo (coerente / duvidoso / contradiz_codigo), código até 3.000 caracteres
+  -> veredito = regras; modelo só eleva aprovado -> ajustar
+  -> se as REGRAS apontaram: modelo reescreve; aceita se reduzir os problemas
+  -> novo desenho TD-… (source "qa-reviewer", reviewed_from, review_id):
+     reescritas aceitas aplicadas, rejeitados sem conserto retirados; original intacto
+```
+
+| Regra | Severidade | O que pega |
+|---|---|---|
+| `contradicts-code` | rejeitar (todos os status ausentes) / ajustar (parte) | status esperado fora dos possíveis: `HTTPException`/`HTTP_xxx` do arquivo, `status_code` declarado, 422 se há parâmetros, 401/403 se há dependência de autenticação |
+| `contradicts-code` | rejeitar | exceção esperada que o código não levanta nem trata (exceções implícitas do Python, como `KeyError`, são aceitas) |
+| `missing-precondition` | ajustar | sucesso em rota com `{id}` sem pré-condição que crie o registro; conflito sem criar o primeiro registro; conflito em PUT/PATCH sem **dois** registros |
+| `unverifiable-expected` | ajustar | "com sucesso", "corretamente", "como esperado" sem nada concreto ao lado |
+
+Casos `seguranca` ficam isentos de `contradicts-code`: descrevem o
+comportamento seguro que o código ainda não tem.
+
+Status citados no texto: só 200–599 e nunca números de id (`id 123`, `#404`).
+
+Integração: `POST /automation-proposals` devolve `review_warnings` quando um
+caso escolhido foi rejeitado na revisão mais recente do desenho.
+
 ## Endpoints
 
 | Método | Caminho | Descrição |
 |---|---|---|
-| POST | `/reviews` | `target_id` (AP-…), `use_model` (padrão true), `suggest_fixes` (padrão true). 201; 404 alvo; 403 allowlist; 400 tipo não suportado; 503 Ollama |
+| POST | `/reviews` | `target_id` (AP-… ou TD-…), `use_model` (padrão true), `suggest_fixes` (padrão true). 201; 404 alvo; 403 allowlist; 400 tipo não suportado; 503 Ollama |
 | GET | `/reviews` | Lista com contagem por veredito |
 | GET | `/reviews/{id}` | Revisão completa |
 | GET | `/reviews/{id}/report` | Relatório Markdown |
@@ -88,7 +119,24 @@ O modelo apontou corretamente que TC-003 ("criar com nome vazio") e TC-004
 ("exceção de banco") são **casos** que contradizem o código, insumo para a
 etapa 2, e achou o erro do TC-007 (PUT em `id + 1`, que nunca chega ao 409).
 
-Suíte: 193 testes.
+### Etapa 2 (19/12/2026)
+
+Desenho `TD-9813e8bef1c7` (19 casos), 14,1 min, sem erros.
+
+- Regras: pré-condição faltando em TC-002, TC-005, TC-007 e TC-008 (origem dos
+  testes quebrados da etapa 1); TC-005 e TC-008 "com sucesso" sem nada a verificar.
+- Reescritas aceitas: TC-002, TC-005 e TC-008 boas. A do TC-007 criava um só
+  registro e atualizava um "id 2" inexistente: nasceu a regra dos dois
+  registros, que agora a barra.
+- Modelo: TC-003 e TC-004 "contradiz o código" (corretos) e TC-011 (o 400 de
+  codificação é inalcançável por causa do `latin-1`, bug real). 7 aprovados.
+  Falsos alarmes: TC-006, TC-009 (confusão do modelo) e TC-010. No TC-010 a
+  primeira causa foi nossa (o `return` estava além dos 1.500 caracteres
+  enviados; agora vão 3.000); depois disso, o 4B confunde a entidade
+  "dicionário" com `dict`. Falsos alarmes só viram "ajustar", sem reescrita.
+- Corrigido: "id 123" era lido como status HTTP 123.
+
+Suíte: 205 testes.
 
 ## Limites conhecidos
 
@@ -99,4 +147,4 @@ Suíte: 193 testes.
 
 ## Status
 
-Etapa 1 concluída. Etapas 2 (casos) e 3 (relatórios): a seguir.
+Etapas 1 e 2 concluídas. Etapa 3 (relatórios): a seguir.

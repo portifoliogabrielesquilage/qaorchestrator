@@ -229,3 +229,14 @@ Foram incluídos como critérios formais de conclusão:
 - Validação real em 2 rodadas no `eclipsee_backend` (26,8 → 10,8 min; correções
   inventadas eliminadas).
 - Suíte: 193 testes.
+
+## 2026-12-19 — Fase 8, etapa 2: QA Reviewer de casos
+
+- `POST /reviews` aceita desenhos `TD-…`: regras `contradicts-code`,
+  `missing-precondition` (inclui conflito em atualização com dois registros) e
+  `unverifiable-expected`, opinião do modelo e reescrita aceita pelas regras.
+- Correções saem num novo desenho `TD-…` (original intacto), utilizável pelo
+  Automation Engineer, que agora devolve `review_warnings` para casos rejeitados.
+- Leitura de status no texto restrita a 200–599 e sem números de id.
+- Validação real: 19 casos em 14,1 min.
+- Suíte: 205 testes.

@@ -16,7 +16,8 @@ from app.test_design.units import HTTP_METHODS as ROUTE_METHODS
 from app.test_design.units import MAX_SOURCE_FILE_BYTES, router_prefixes
 
 HTTP_METHODS = {"get", "post", "put", "patch", "delete", "head", "options"}
-STATUS_CODE = re.compile(r"\b([1-5]\d{2})\b")
+# Status HTTP citados no texto: 200–599, sem números de id ("id 123", "#404").
+STATUS_CODE = re.compile(r"(?<![#\w])(?<!id )(?<!ID )(?<!Id )([2-5]\d{2})\b")
 EXCEPTION_NAME = re.compile(r"\b([A-Z][A-Za-z]*(?:Error|Exception))\b")
 QUOTED = re.compile(r"\"([^\"]{3,})\"")
 

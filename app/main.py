@@ -14,10 +14,11 @@ from app.api import bug_investigations as bug_investigations_api
 from app.api import case_designs as case_designs_api
 from app.api import reviews as reviews_api
 from app.api import security_scans as security_scans_api
-from app.core.audit import audit_log
+from app.core.audit import audit_log, current_request_id
 from app.core.config import settings
 from app.core.metrics import metrics
 from app.core.llm import LLMError, describe_llm, get_llm_provider
+from app.core.request_id import RequestIdMiddleware
 from app.execution.container import (
     build_approval_service,
     build_automation_service,
@@ -44,6 +45,7 @@ app = FastAPI(
     version=settings.APP_VERSION,
     description="Ecossistema local de agentes especializados em Quality Assurance.",
 )
+app.add_middleware(RequestIdMiddleware)
 executions_api.approval_service = build_approval_service(repository_inspector)
 runs_api.orchestrator = build_orchestrator(executions_api.approval_service)
 app.include_router(executions_api.router)
@@ -131,7 +133,7 @@ async def get_metrics() -> dict[str, int | float]:
 
 @app.post("/repositories/inspect", response_model=RepositoryInspectionResponse)
 async def inspect_repository(request: RepositoryInspectRequest) -> RepositoryInspectionResponse:
-    request_id = str(uuid.uuid4())
+    request_id = current_request_id() or str(uuid.uuid4())
     started_at = perf_counter()
     try:
         inventory = repository_inspector.inspect(
@@ -188,7 +190,7 @@ async def inspect_repository(request: RepositoryInspectRequest) -> RepositoryIns
 async def analyze_repository(
     request: RepositoryAnalyzeRequest, response: Response
 ) -> QAAnalysisResponse:
-    request_id = str(uuid.uuid4())
+    request_id = current_request_id() or str(uuid.uuid4())
     started_at = metrics.start()
     response.headers["X-Request-ID"] = request_id
     try:
@@ -348,7 +350,7 @@ async def analyze_repository(
 async def run_qa_analysis(
     request: QAAnalysisRequest, response: Response
 ) -> QAAnalysisResponse:
-    request_id = str(uuid.uuid4())
+    request_id = current_request_id() or str(uuid.uuid4())
     started_at = metrics.start()
     response.headers["X-Request-ID"] = request_id
 

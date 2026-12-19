@@ -3,7 +3,7 @@
 **Versão do aplicativo:** `0.1.0`  
 **Data de consolidação:** 19/12/2026  
 **Commit de referência:** `2c36173` (`2026-12-18 22:55:00 -0300`)  
-**Status geral:** Fases 1 a 8 concluídas · **240 testes automatizados coletados** (`pytest --collect-only -q`)
+**Status geral:** Fases 1 a 8 concluídas · **244 testes automatizados coletados** (`pytest --collect-only -q`)
 
 > **Sobre este documento**  
 > Este arquivo compila e reconcilia todos os 16 documentos Markdown de `docs/` (`README.md` e `01` a `15`) com o histórico completo de commits do repositório Git (`0de90e4` → `2c36173`) e com o estado verificável do código (`app/core/config.py`, `app/storage/audit_store.py`, rotas FastAPI e suíte de testes).  
@@ -62,7 +62,7 @@ Construir um ecossistema local de agentes especializados em **Quality Assurance 
 | `SecurityTester` (regras AST, triagem, casos fixos, `qg-2`) | `SS-…`, `SF-…` | Implementado e validado |
 | `QAReviewer` (revisão de `AP-`, `TD-`, `BI-`, `SS-`, provas) | `RV-…` | Implementado e validado |
 | Persistência SQLite (`data/qa_orchestrator.db`) | 10 tabelas | Implementado |
-| Suíte automatizada (independente do Ollama) | **240 testes** (`testpaths = tests`) | Coletada e validada nas fases |
+| Suíte automatizada (independente do Ollama) | **244 testes** (`testpaths = tests`) | Coletada e validada nas fases |
 
 ### 1.4 Pendências e limitações conhecidas
 
@@ -189,7 +189,7 @@ O sistema pode analisar contexto, planejar tarefas e produzir recomendações. A
 | 5 | Execução isolada para ferramentas externas | **Parcial** — sem shell, ambiente mínimo, `HOME`/`TMPDIR` temporários, `setrlimit`, timeout e encerramento de grupo de processos; **sem** container/namespace (rede e filesystem acessíveis). |
 | 6 | Exclusão de segredos antes de enviar conteúdo ao modelo | **Implementado (por padrões)** — ver Seção 3.2; reforçado nas Fases 7b e 8 e, na etapa 2 da adaptação, com redação no próprio envio (todo prompt) e no texto livre do QA Analyst. |
 | 7 | Proteção contra prompt injection em conteúdo externo | **Parcial** — código, logs, commits e documentação marcados como dado não confiável no prompt; sem detecção ativa. |
-| 8 | Registro de solicitante, agente, ferramenta, argumentos, aprovação, resultado e timestamp | **Implementado** — persistido em SQLite (`audit_events`, `execution_requests`, `evidences` e tabelas de domínio). Cada chamada ao modelo gera um evento `llm_call` (provedor, modelo, se é remoto, tamanhos, duração, segredos redigidos; sem o conteúdo). Solicitante/aprovador são texto livre (sem autenticação); o evento `llm_call` ainda não carrega o `request_id` da requisição. |
+| 8 | Registro de solicitante, agente, ferramenta, argumentos, aprovação, resultado e timestamp | **Implementado** — persistido em SQLite (`audit_events`, `execution_requests`, `evidences` e tabelas de domínio). Cada chamada ao modelo gera um evento `llm_call` (provedor, modelo, se é remoto, tamanhos, duração, segredos redigidos; sem o conteúdo). Toda requisição HTTP recebe um `request_id` (middleware, cabeçalho `X-Request-ID`) herdado por todos os eventos gravados durante ela, inclusive cada `llm_call`. Solicitante/aprovador são texto livre (sem autenticação). |
 | 9 | Limites de CPU, memória, tempo, saída e concorrência | **Implementado para execuções** — timeout, `RLIMIT_AS`, `RLIMIT_CPU`, `RLIMIT_FSIZE`, saída limitada e `EXECUTION_MAX_CONCURRENCY`. Chamadas ao modelo têm timeout, limite de tokens e limite de chamadas simultâneas (`LLM_MAX_CONCURRENCY`, padrão 1; as excedentes esperam na fila). |
 | 10 | Evidências vinculadas a toda conclusão sobre execução/análise | **Implementado** — evidências `EV-…` com `execution_facts` determinísticos; checagem de citações em análises de execução, Bug Investigator (`BI-…`) e QA Reviewer (`RV-…`). |
 
@@ -422,7 +422,7 @@ A execução controlada (Fase 3) e o orquestrador com Quality Gate (Fase 4) fora
   | Módulos proibidos: `subprocess`, `socket`, `ctypes`, `multiprocessing`, `shutil`, `pty`, `requests`, `urllib` | Rejeita |
   | Chamadas proibidas: `eval`, `exec`, `compile`, `__import__`, `os.system`, `os.popen`, `os.remove` etc. | Rejeita |
   | Playwright: fixture `playwright` e uso da constante `BASE_URL` | Rejeita se ausente |
-  | Nomes não definidos nem importados | Rejeita (completa imports óbvios: `pytest`, stdlib, símbolo testado; normaliza nome nu de módulo) |
+  | Nomes não definidos nem importados | Rejeita (completa imports óbvios: `pytest`, nomes de `unittest.mock` como `patch`/`MagicMock`/`AsyncMock`, stdlib, símbolo testado; normaliza nome nu de módulo) |
   | Import do próprio projeto inexistente | Rejeita se usado; remove se sem uso |
   | Fixtures fora das padrão (`tmp_path`, `monkeypatch`, `capsys`, `caplog`) | Aviso |
   | `TestClient` sem `with` (lifespan não roda) | Aviso |
@@ -554,7 +554,7 @@ ollama pull qwen3:4b-instruct
 python -m app.main                  # usa API_HOST e API_PORT do .env (padrão 127.0.0.1:8000)
 # ou em desenvolvimento:
 uvicorn app.main:app --host 127.0.0.1 --port 8002 --reload
-pytest -q                           # suíte offline (240 testes)
+pytest -q                           # suíte offline (244 testes)
 ```
 
 > **Observação sobre portas:** a porta `8000` estava ocupada por outra aplicação durante validações locais; por isso os exemplos operacionais usam `8002` (padrão de `API_PORT` continua `8000`).

@@ -189,7 +189,15 @@ def validate_generated_test(
 
 
 # Módulos que o modelo costuma usar sem importar; o import é acrescentado.
-AUTO_IMPORTS = {"pytest": "import pytest"}
+AUTO_IMPORTS = {
+    "pytest": "import pytest",
+    # unittest.mock: modelos pequenos usam muito sem importar (ex.: TC-001 de
+    # AP-dd97cb6e4225, rejeitado por `patch` sem import).
+    **{
+        name: f"from unittest.mock import {name}"
+        for name in ("patch", "Mock", "MagicMock", "AsyncMock", "PropertyMock", "mock_open", "ANY", "call")
+    },
+}
 
 
 def _bound_names(import_line: str) -> set[str] | None:
@@ -226,8 +234,9 @@ def add_missing_imports(
 ) -> list[str]:
     """Acrescenta imports óbvios que o modelo esqueceu.
 
-    Só três fontes, todas seguras: `pytest`, módulos da biblioteca padrão usados
-    pelo nome (ex.: `io.BytesIO`) e o próprio símbolo testado (import da unidade).
+    Só quatro fontes, todas seguras: `pytest`, nomes de `unittest.mock`
+    (`patch`, `MagicMock`…), módulos da biblioteca padrão usados pelo nome
+    (ex.: `io.BytesIO`) e o próprio símbolo testado (import da unidade).
     """
     unit_names = (_bound_names(unit_import) or set()) if unit_import else set()
     extra: list[str] = []

@@ -341,6 +341,27 @@ def test_pytest_import_is_added_when_used_without_import() -> None:
     assert "import pytest" in test.imports
 
 
+def test_unittest_mock_names_are_imported_when_used_without_import() -> None:
+    code = (
+        "def test_case():\n"
+        "    with patch('pkg.core.soma', return_value=3) as falso:\n"
+        "        cliente = MagicMock()\n"
+        "        assert falso(1, 2) == 3 and cliente is not None\n"
+        "        falso.assert_called_once_with(1, 2, ANY) if False else None"
+    )
+    test = validate_generated_test(gen(code), CASE, PACKAGES, "pytest")
+    assert "from unittest.mock import patch" in test.imports
+    assert "from unittest.mock import MagicMock" in test.imports
+    assert "from unittest.mock import ANY" in test.imports
+    ast.parse("\n".join(test.imports))
+
+
+def test_mock_name_defined_by_the_test_is_not_imported_again() -> None:
+    code = "def test_case():\n    patch = {'x': 1}\n    assert patch['x'] == 1"
+    test = validate_generated_test(gen(code), CASE, PACKAGES, "pytest")
+    assert not any("unittest.mock" in line for line in test.imports)
+
+
 def test_undefined_names_are_rejected() -> None:
     with pytest.raises(GeneratedCodeError, match="Async_Exit"):
         validate_generated_test(

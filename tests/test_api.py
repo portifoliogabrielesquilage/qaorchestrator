@@ -288,3 +288,44 @@ async def test_free_text_analysis_redacts_secrets_before_the_model() -> None:
     event = audit_log.events[-1]
     assert event["agent"] == "qa-analyst" and event["input_redacted"] is True
     assert event["llm"]["provider"] == "ollama"
+
+
+@pytest.mark.asyncio
+async def test_model_calls_carry_the_request_id_of_the_http_request() -> None:
+    from app.core.audit import audit_log
+
+    before = len(audit_log.events)
+    with (
+        patch("app.core.llm.llm_provider.health_check", new_callable=AsyncMock) as check,
+        # Simula só o provedor interno: a proteção (GuardedProvider) roda e audita.
+        patch("app.core.llm.llm_provider.inner.chat", new_callable=AsyncMock) as chat,
+    ):
+        check.return_value = True
+        chat.return_value = "## Resumo da análise\nok"
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            response = await client.post(
+                "/agents/qa-analyst/run",
+                json={"project_name": "P", "objective": "Riscos", "project_context": "API de login."},
+            )
+
+    request_id = response.headers["X-Request-ID"]
+    assert response.json()["request_id"] == request_id
+    events = audit_log.events[before:]
+    llm_calls = [e for e in events if e.get("operation") == "llm_call"]
+    assert len(llm_calls) == 1 and llm_calls[0]["request_id"] == request_id
+    assert all(e["request_id"] == request_id for e in events)
+
+
+@pytest.mark.asyncio
+async def test_every_route_gets_its_own_request_id_header() -> None:
+    from app.core.audit import audit_log, current_request_id
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        first = await client.get("/test-designs")
+        second = await client.get("/metrics")
+
+    assert first.headers["X-Request-ID"] != second.headers["X-Request-ID"]
+    # Fora de uma requisição, nada fica preso ao contexto.
+    assert current_request_id() is None
+    audit_log.record(operation="fora_de_requisicao")
+    assert "request_id" not in audit_log.events[-1]

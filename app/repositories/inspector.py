@@ -3,6 +3,7 @@ import re
 
 from pydantic import BaseModel, Field
 
+from app.core import redaction
 from app.core.config import settings
 
 
@@ -82,7 +83,7 @@ class RepositoryInspector:
         ".cfg", ".conf", ".py", ".js", ".ts", ".java", ".go", ".rs",
         ".rb", ".php", ".cs", ".lock",
     }
-    REDACTED = "<REDACTED_SECRET>"
+    REDACTED = redaction.REDACTED
     # Atribuições cujo nome de chave contém um termo sensível, em qualquer posição
     # da linha: TOKEN=x, OPENAI_API_KEY=x, "api_key": "x", password="x".
     SECRET_ASSIGNMENT_PATTERN = re.compile(
@@ -94,23 +95,9 @@ class RepositoryInspector:
           |(?P<bare>[^\s"',;)}\]]+))
         """
     )
-    # Credenciais embutidas em URLs: scheme://usuario:senha@host.
-    URL_CREDENTIAL_PATTERN = re.compile(
-        r"(?i)(?P<prefix>\b[a-z][a-z0-9+.-]*://[^/\s:@]+:)[^/\s@]+(?P<suffix>@)"
-    )
-    # Formatos conhecidos de tokens e chaves, mesmo sem nome de variável.
-    KNOWN_TOKEN_PATTERNS = (
-        re.compile(
-            r"-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----"
-        ),
-        re.compile(r"\bsk-[A-Za-z0-9_-]{16,}"),
-        re.compile(r"\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}"),
-        re.compile(r"\bgithub_pat_[A-Za-z0-9_]{20,}"),
-        re.compile(r"\bAKIA[0-9A-Z]{16}\b"),
-        re.compile(r"\bxox[abprs]-[A-Za-z0-9-]{10,}"),
-        re.compile(r"\beyJ[\w-]{10,}\.[\w-]{10,}\.[\w-]{10,}"),
-        re.compile(r"(?i)(?<=bearer )[A-Za-z0-9._~+/=-]{16,}"),
-    )
+    # Formatos compartilhados com o envio ao modelo (app/core/redaction.py).
+    URL_CREDENTIAL_PATTERN = redaction.URL_CREDENTIAL_PATTERN
+    KNOWN_TOKEN_PATTERNS = redaction.KNOWN_TOKEN_PATTERNS
     # Valores que não são segredos (limites, flags), evitando redação excessiva.
     NON_SECRET_VALUE = re.compile(r"(?i)^(?:-?\d+(?:\.\d+)?|true|false|none|null)?$")
 

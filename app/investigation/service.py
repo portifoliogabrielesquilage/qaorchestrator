@@ -7,7 +7,7 @@ from typing import Any
 
 from app.agents.bug_investigator import SECTIONS, bug_investigator
 from app.core.audit import AuditLog
-from app.core.llm import get_llm_provider
+from app.core.llm import describe_llm, get_llm_provider
 from app.investigation.collector import InvestigationContext, collect_context
 from app.repositories.inspector import RepositoryInspector
 from app.storage.audit_store import BugInvestigationStore
@@ -134,6 +134,7 @@ class BugInvestigationService:
             "sections": split_sections(report),
             "citation_check": citation_check,
             "model": get_llm_provider().model,
+            "llm": describe_llm(),
             "duration_seconds": round(perf_counter() - started, 3),
         }
         self.store.save_investigation(investigation)

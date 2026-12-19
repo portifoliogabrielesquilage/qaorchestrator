@@ -7,7 +7,7 @@ from typing import Any
 
 from app.agents.case_designer import CASE_TYPES, PRIORITIES, case_designer
 from app.core.audit import AuditLog
-from app.core.llm import LLMError, get_llm_provider
+from app.core.llm import LLMError, describe_llm, get_llm_provider
 from app.repositories.inspector import RepositoryInspector
 from app.storage.audit_store import TestDesignStore
 from app.test_design.units import CodeUnit, batch_units, extract_units
@@ -329,6 +329,7 @@ class TestDesignService:
             "batch_warnings": batch_warnings,
             "generation_calls": calls_log,
             "model": get_llm_provider().model if generate else None,
+            "llm": describe_llm() if generate else None,
             "duration_seconds": round(perf_counter() - started, 3),
         }
         self.store.save_design(design)

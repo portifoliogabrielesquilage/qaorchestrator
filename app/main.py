@@ -17,7 +17,7 @@ from app.api import security_scans as security_scans_api
 from app.core.audit import audit_log
 from app.core.config import settings
 from app.core.metrics import metrics
-from app.core.llm import LLMError, get_llm_provider
+from app.core.llm import LLMError, describe_llm, get_llm_provider
 from app.execution.container import (
     build_approval_service,
     build_automation_service,
@@ -108,12 +108,19 @@ async def root() -> dict[str, str]:
 
 
 @app.get("/health")
-async def health() -> dict[str, str]:
-    ollama_available = await get_llm_provider().health_check()
+async def health() -> dict[str, str | bool]:
+    provider = get_llm_provider()
+    available = await provider.health_check()
+    status = "online" if available else "offline"
     return {
         "api": "online",
-        "ollama": "online" if ollama_available else "offline",
-        "model": settings.OLLAMA_MODEL,
+        # "ollama" e "model" mantidos por compatibilidade.
+        "ollama": status,
+        "model": provider.model,
+        "llm_provider": provider.provider_name,
+        "llm_model": provider.model,
+        "llm_remote": provider.is_remote,
+        "llm": status,
     }
 
 
@@ -325,6 +332,7 @@ async def analyze_repository(
         batches=len(batches),
         consolidation_blocks=consolidation_blocks,
         content_files=len(content),
+        llm=describe_llm(),
         duration_seconds=round(perf_counter() - started_at, 3),
     )
     return QAAnalysisResponse(
@@ -354,11 +362,19 @@ async def run_qa_analysis(
         )
         raise HTTPException(status_code=503, detail="Ollama não está disponível.")
 
+    # Texto livre colado pelo usuário: mesma redação completa aplicada ao que
+    # é lido de repositórios, antes de qualquer envio ao modelo.
+    project_context = repository_inspector.redact_secrets(request.project_context)
+    objective = repository_inspector.redact_secrets(request.objective)
+    input_redacted = (
+        project_context != request.project_context or objective != request.objective
+    )
+
     try:
         result = await qa_analyst.analyze(
             project_name=request.project_name,
-            project_context=request.project_context,
-            objective=request.objective,
+            project_context=project_context,
+            objective=objective,
         )
     except LLMError as error:
         metrics.finish(started_at, success=False)
@@ -377,6 +393,8 @@ async def run_qa_analysis(
         agent="qa-analyst",
         project=request.project_name,
         status="success",
+        input_redacted=input_redacted,
+        llm=describe_llm(),
         duration_seconds=round(perf_counter() - started_at, 3),
     )
     return QAAnalysisResponse(

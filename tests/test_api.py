@@ -247,3 +247,44 @@ def test_repository_analyze_reads_content_by_default():
     assert analyze.max_total_content_bytes == 18000
     # A inspeção continua sem conteúdo por padrão (só inventário).
     assert RepositoryInspectRequest(repository_path="/x").include_content is False
+
+
+@pytest.mark.asyncio
+async def test_health_reports_provider_details() -> None:
+    with patch("app.core.llm.llm_provider.health_check", new_callable=AsyncMock) as check:
+        check.return_value = False
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            body = (await client.get("/health")).json()
+
+    assert body["llm"] == "offline" and body["ollama"] == "offline"
+    assert body["llm_provider"] == "ollama"
+    assert body["llm_remote"] is False
+    assert body["llm_model"] == body["model"]
+
+
+@pytest.mark.asyncio
+async def test_free_text_analysis_redacts_secrets_before_the_model() -> None:
+    from app.core.audit import audit_log
+
+    with (
+        patch("app.core.llm.llm_provider.health_check", new_callable=AsyncMock) as check,
+        patch("app.core.llm.llm_provider.chat", new_callable=AsyncMock) as chat,
+    ):
+        check.return_value = True
+        chat.return_value = "## Resumo da análise\nok"
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            response = await client.post(
+                "/agents/qa-analyst/run",
+                json={
+                    "project_name": "Projeto",
+                    "objective": "Riscos",
+                    "project_context": 'Config: DB_PASSWORD="hunter2-real" e API em /login.',
+                },
+            )
+
+    assert response.status_code == 200
+    sent = chat.call_args.kwargs["user_prompt"]
+    assert "hunter2-real" not in sent and "/login" in sent
+    event = audit_log.events[-1]
+    assert event["agent"] == "qa-analyst" and event["input_redacted"] is True
+    assert event["llm"]["provider"] == "ollama"

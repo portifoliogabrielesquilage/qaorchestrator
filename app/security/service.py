@@ -8,7 +8,7 @@ from typing import Any
 
 from app.agents.security_tester import security_tester
 from app.core.audit import AuditLog
-from app.core.llm import LLMError, get_llm_provider
+from app.core.llm import LLMError, describe_llm, get_llm_provider
 from app.repositories.inspector import RepositoryInspector
 from app.security.rules import SEVERITIES, SEVERITY_ORDER, code_excerpt, scan_repository
 from app.storage.audit_store import SecurityScanStore
@@ -380,6 +380,7 @@ class SecurityScanService:
             "triage_errors": triage_errors,
             "triage_calls": triage_calls,
             "model": get_llm_provider().model if to_triage else None,
+            "llm": describe_llm() if to_triage else None,
             "duration_seconds": round(perf_counter() - started, 3),
         }
         self.store.save_scan(scan)

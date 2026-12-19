@@ -20,7 +20,7 @@ from app.agents.qa_reviewer import ADHERENCE, CASE_ASSESSMENT, SS_ASSESSMENT, qa
 from app.automation.codegen import GeneratedCodeError, assemble_file, new_file_diff
 from app.automation.service import TestGenerator
 from app.core.audit import AuditLog
-from app.core.llm import LLMError, get_llm_provider
+from app.core.llm import LLMError, describe_llm, get_llm_provider
 from app.investigation.collector import _enclosing_range
 from app.investigation.service import CODE_CITATION, check_citations, split_sections
 from app.repositories.inspector import RepositoryInspector
@@ -130,6 +130,7 @@ class ReviewService:
             "requested_by": requested_by,
             "options": {"use_model": use_model, "suggest_fixes": suggest_fixes},
             "model": get_llm_provider().model if use_model else None,
+            "llm": describe_llm() if use_model else None,
             "duration_seconds": round(perf_counter() - started, 3),
         })
         review["summary"]["by_verdict"] = verdict_counts(review["items"])

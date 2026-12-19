@@ -21,7 +21,7 @@ from app.automation.codegen import (
     validate_generated_test,
 )
 from app.core.audit import AuditLog
-from app.core.llm import LLMError, get_llm_provider
+from app.core.llm import LLMError, describe_llm, get_llm_provider
 from app.repositories.inspector import RepositoryInspector
 from app.storage.audit_store import AutomationProposalStore, ReviewStore
 
@@ -229,6 +229,7 @@ class AutomationService:
             "diff": diff,
             "apply_command": "git apply --check proposta.diff && git apply proposta.diff" if diff else None,
             "model": get_llm_provider().model if to_generate else None,
+            "llm": describe_llm() if to_generate else None,
             "duration_seconds": round(perf_counter() - started, 3),
         }
         self.store.save_proposal(proposal)

@@ -3,7 +3,7 @@
 **Versão do aplicativo:** `0.1.0`  
 **Data de consolidação:** 19/12/2026  
 **Commit de referência:** `2c36173` (`2026-12-18 22:55:00 -0300`)  
-**Status geral:** Fases 1 a 8 concluídas · **234 testes automatizados coletados** (`pytest --collect-only -q`)
+**Status geral:** Fases 1 a 8 concluídas · **240 testes automatizados coletados** (`pytest --collect-only -q`)
 
 > **Sobre este documento**  
 > Este arquivo compila e reconcilia todos os 16 documentos Markdown de `docs/` (`README.md` e `01` a `15`) com o histórico completo de commits do repositório Git (`0de90e4` → `2c36173`) e com o estado verificável do código (`app/core/config.py`, `app/storage/audit_store.py`, rotas FastAPI e suíte de testes).  
@@ -62,13 +62,12 @@ Construir um ecossistema local de agentes especializados em **Quality Assurance 
 | `SecurityTester` (regras AST, triagem, casos fixos, `qg-2`) | `SS-…`, `SF-…` | Implementado e validado |
 | `QAReviewer` (revisão de `AP-`, `TD-`, `BI-`, `SS-`, provas) | `RV-…` | Implementado e validado |
 | Persistência SQLite (`data/qa_orchestrator.db`) | 10 tabelas | Implementado |
-| Suíte automatizada (independente do Ollama) | **234 testes** (`testpaths = tests`) | Coletada e validada nas fases |
+| Suíte automatizada (independente do Ollama) | **240 testes** (`testpaths = tests`) | Coletada e validada nas fases |
 
 ### 1.4 Pendências e limitações conhecidas
 
 - **Suporte a múltiplos provedores de modelo** (Anthropic, OpenAI, Gemini além do Ollama) — requisito confirmado em 15/12/2026, ainda não implementado; adiado até a conclusão do escopo com modelo local (decisão de 19/12/2026, ver Seção 4.3).
 - **Auditoria da suíte de testes existente:** registrada como próximo passo ao fim da Fase 8 e ainda não implementada. Hoje o QA Reviewer revisa só os testes gerados (`AP-…`), e `/repositories/analyze` envia ao modelo apenas uma amostra (documentação, configuração e arquivos de teste, em ordem alfabética, até 18 KB, pulando arquivos acima de 4 KB), nunca o código da aplicação. Ideia levantada em 19/12/2026: reaproveitar as regras de `app/review/generated_tests.py` na suíte existente e cruzar testes com as unidades extraídas por AST, sem modelo, deixando ao modelo só a síntese final. Quando fazer ainda está em aberto.
-- **Redação no envio ao modelo:** a redação de segredos ocorre na leitura de arquivos, trechos e relatos, mas `POST /agents/qa-analyst/run` envia `project_context` ao modelo **sem** `redact_secrets` (`app/main.py`).
 - **Autenticação de usuários:** `requested_by` e `decided_by` são texto livre; ações sensíveis (aprovação de execução e descarte de achado de segurança) são protegidas apenas por `APPROVAL_TOKEN`.
 - **Isolamento por container ou namespace:** execuções da Fase 3 rodam sem container/namespace; testes podem acessar rede e sistema de arquivos (alterações no repositório são detectadas, não impedidas).
 - **Ferramentas opcionais:** `ruff` e `mypy` constam na política da Fase 3, mas não estavam instalados no ambiente validado.
@@ -188,9 +187,9 @@ O sistema pode analisar contexto, planejar tarefas e produzir recomendações. A
 | 3 | Separação entre leitura e escrita | **Implementado** — agentes não escrevem no repositório analisado; propostas saem como diff para `git apply`. |
 | 4 | Aprovação para comandos, alterações, commits, pushes, PRs e deploys | **Implementado para comandos e descarte de segurança** — `X-Approval-Token` (comparação em tempo constante, uso único e TTL nas execuções; bloqueado sem token). Operações Git de escrita não existem. |
 | 5 | Execução isolada para ferramentas externas | **Parcial** — sem shell, ambiente mínimo, `HOME`/`TMPDIR` temporários, `setrlimit`, timeout e encerramento de grupo de processos; **sem** container/namespace (rede e filesystem acessíveis). |
-| 6 | Exclusão de segredos antes de enviar conteúdo ao modelo | **Implementado (por padrões)** — ver Seção 3.2; reforçado nas Fases 7b e 8. |
+| 6 | Exclusão de segredos antes de enviar conteúdo ao modelo | **Implementado (por padrões)** — ver Seção 3.2; reforçado nas Fases 7b e 8 e, na etapa 2 da adaptação, com redação no próprio envio (todo prompt) e no texto livre do QA Analyst. |
 | 7 | Proteção contra prompt injection em conteúdo externo | **Parcial** — código, logs, commits e documentação marcados como dado não confiável no prompt; sem detecção ativa. |
-| 8 | Registro de solicitante, agente, ferramenta, argumentos, aprovação, resultado e timestamp | **Implementado** — persistido em SQLite (`audit_events`, `execution_requests`, `evidences` e tabelas de domínio). Solicitante/aprovador são texto livre (sem autenticação). |
+| 8 | Registro de solicitante, agente, ferramenta, argumentos, aprovação, resultado e timestamp | **Implementado** — persistido em SQLite (`audit_events`, `execution_requests`, `evidences` e tabelas de domínio). Cada chamada ao modelo gera um evento `llm_call` (provedor, modelo, se é remoto, tamanhos, duração, segredos redigidos; sem o conteúdo). Solicitante/aprovador são texto livre (sem autenticação); o evento `llm_call` ainda não carrega o `request_id` da requisição. |
 | 9 | Limites de CPU, memória, tempo, saída e concorrência | **Implementado para execuções** — timeout, `RLIMIT_AS`, `RLIMIT_CPU`, `RLIMIT_FSIZE`, saída limitada e `EXECUTION_MAX_CONCURRENCY`. Chamadas ao modelo têm timeout, limite de tokens e limite de chamadas simultâneas (`LLM_MAX_CONCURRENCY`, padrão 1; as excedentes esperam na fila). |
 | 10 | Evidências vinculadas a toda conclusão sobre execução/análise | **Implementado** — evidências `EV-…` com `execution_facts` determinísticos; checagem de citações em análises de execução, Bug Investigator (`BI-…`) e QA Reviewer (`RV-…`). |
 
@@ -209,6 +208,11 @@ O sistema pode analisar contexto, planejar tarefas e produzir recomendações. A
 - credenciais em URLs (`scheme://usuario:senha@host`);
 - formatos conhecidos: blocos PEM, `sk-…`, tokens GitHub (`ghp_`, `github_pat_` etc.), AWS `AKIA…`, Slack `xox…`, JWT e `Bearer …`;
 - valores numéricos, booleanos e vazios não são redigidos (preserva `OLLAMA_MAX_OUTPUT_TOKENS=1200`, etc.).
+
+**Redação no envio ao modelo (etapa 2 da adaptação, `app/core/redaction.py` e `app/core/llm/guard.py`):**
+- todo prompt enviado ao modelo passa por `redact_unambiguous_secrets`: chave PEM, `sk-…`, tokens GitHub, AWS `AKIA…` e Slack, formatos que ninguém inventa como dado de exemplo;
+- **não** redige no envio atribuições (`password=…`), credencial em URL (`socks5://user:pass@host`, `postgresql://user:pass@localhost/test`), JWT nem `Bearer …`, porque aparecem como dados de teste legítimos (ex.: casos de `parse_telethon_proxy` no `eclipsee_backend`) e virariam o marcador, estragando os testes gerados. A redação completa continua onde o conteúdo vem do repositório, de logs e relatos;
+- o texto livre de `POST /agents/qa-analyst/run` (`project_context` e `objective`) passa pela redação completa antes do modelo (`input_redacted` na auditoria).
 
 **Evoluções de segurança em fases posteriores:**
 - **Fase 5 (`TestDesigner`):** primeira fase a enviar código de implementação (redigido, ≤ 1.500 bytes por unidade) ao modelo local; links simbólicos e arquivos > 200 KB são pulados.
@@ -291,7 +295,7 @@ A execução controlada (Fase 3) e o orquestrador com Quality Gate (Fase 4) fora
 | 7 (a) | Bug Investigator | **Concluída** |
 | 7b | Security Tester | **Concluída** |
 | 8 | QA Reviewer (etapas 1, 2 e 3) | **Concluída** |
-| Antes da 9 | Adaptação a modelos locais de portes diferentes: interface `LLMProvider` só com Ollama, perfis por modelo, redação no envio, auditoria de provider/modelo ([plano](PLANO-MULTI-PROVIDER-LLM.md), passos 1, 2 e 5) | Etapa 1 concluída (`e18c79a`); próxima: etapa 2 |
+| Antes da 9 | Adaptação a modelos locais de portes diferentes: interface `LLMProvider` só com Ollama, perfis por modelo, redação no envio, auditoria de provider/modelo ([plano](PLANO-MULTI-PROVIDER-LLM.md), passos 1, 2 e 5) | Etapas 1 e 2 concluídas; próxima: etapa 3 |
 | Antes da 9 | **Agente de análise do projeto inteiro** (linguagens, frameworks, dependências, código, documentação e testes, incluindo a auditoria da suíte existente). Ordem decidida em 19/12/2026: depois das etapas 2 e 3 da adaptação e antes da etapa 4 (calibração), que passa a incluí-lo no benchmark. O modelo faz as detecções e o sistema confere a prova: cada afirmação cita arquivo e linha, conferidos no arquivo real; o que não se confirma fica marcado como "não verificado" (não é apagado). A proporção confirmada serve de medida de qualidade por modelo | Planejada |
 | 9 | Orquestração multiagente com LangGraph | Planejada |
 | 10 | Memória semântica (ChromaDB) e integrações (GitHub, CI/CD) | Planejada |
@@ -550,7 +554,7 @@ ollama pull qwen3:4b-instruct
 python -m app.main                  # usa API_HOST e API_PORT do .env (padrão 127.0.0.1:8000)
 # ou em desenvolvimento:
 uvicorn app.main:app --host 127.0.0.1 --port 8002 --reload
-pytest -q                           # suíte offline (234 testes)
+pytest -q                           # suíte offline (240 testes)
 ```
 
 > **Observação sobre portas:** a porta `8000` estava ocupada por outra aplicação durante validações locais; por isso os exemplos operacionais usam `8002` (padrão de `API_PORT` continua `8000`).
@@ -584,7 +588,7 @@ pytest -q                           # suíte offline (234 testes)
 
 | Área | Método e caminho | Notas / códigos principais |
 |---|---|---|
-| Sistema | `GET /`, `GET /health`, `GET /metrics` | Swagger em `/docs` |
+| Sistema | `GET /`, `GET /health`, `GET /metrics` | Swagger em `/docs`; `/health` informa `llm_provider`, `llm_model`, `llm_remote` e `llm` (mantém `ollama` e `model` por compatibilidade) |
 | QA Analyst | `POST /agents/qa-analyst/run` | `structured_analysis`, `request_id`, `X-Request-ID` |
 | Repositórios | `POST /repositories/inspect`, `POST /repositories/analyze` | `400` leitura, `403` allowlist, `503` Ollama, `502` modelo |
 | Execuções | `GET /executions/policy` | Comandos e limites |

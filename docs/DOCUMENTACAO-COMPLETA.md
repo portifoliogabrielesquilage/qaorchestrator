@@ -11,6 +11,8 @@
 > O arquivo `../qa-agent-ecosystem-context.md` permanece como registro histórico do planejamento inicial e é **superado** por esta documentação.  
 > Onde os documentos originais divergiam entre si (por exemplo, `01-estado-atual.md` parado na Fase 6), a versão consolidada abaixo adota o estado mais recente comprovado pelo Git e pelo código, preservando o registro histórico das divergências na [Seção 13.3](#133-reconciliação-e-divergências-encontradas-registro-da-compilação-de-19122026).
 
+> **Para retomar o trabalho, comece pela [Seção 1.5](#15-estado-atual-e-próximos-passos-passagem-de-trabalho-19122026)** (estado atual, próximos passos e como o usuário trabalha).
+
 **Convenção de status adotada nos documentos:** **Confirmado** · **Implementado** · **Validado** · **Planejado** · **Pendente**.
 
 ---
@@ -62,7 +64,7 @@ Construir um ecossistema local de agentes especializados em **Quality Assurance 
 | `BugInvestigator` (localização, trechos, `git log`, citações) | `BI-…` | Implementado e validado |
 | `SecurityTester` (regras AST, triagem, casos fixos, `qg-2`) | `SS-…`, `SF-…` | Implementado e validado |
 | `QAReviewer` (revisão de `AP-`, `TD-`, `BI-`, `SS-`, provas) | `RV-…` | Implementado e validado |
-| `ProjectAnalyst` (análise do projeto ou de um escopo, com prova conferida) — incremento 1, sem síntese final | `PA-…`, `F-…` | Implementado; em validação |
+| `ProjectAnalyst` (análise do projeto ou de um escopo, com prova conferida) — incremento 1, sem síntese final | `PA-…`, `F-…` | Implementado e validado (incremento 2 pendente) |
 | Persistência SQLite (`data/qa_orchestrator.db`) | 10 tabelas | Implementado |
 | Suíte automatizada (independente do Ollama) | **257 testes** (`testpaths = tests`) | Coletada e validada nas fases |
 
@@ -79,6 +81,28 @@ Construir um ecossistema local de agentes especializados em **Quality Assurance 
 - **Playwright:** cobre apenas endpoints (API de requisições síncrona), não interface com navegador.
 - **Desempenho em CPU:** com `qwen3:4b-instruct`, chamadas levam de ~10 s a vários minutos; revisão humana permanece obrigatória devido a alucinações/falsos alarmes ocasionais do modelo de 4B.
 - **Limites calibrados para um único modelo:** tamanhos de lote, trechos e tetos de saída estão fixos no código, calibrados para `qwen3:4b-instruct` em CPU (perfis por modelo previstos na etapa 3 da adaptação a modelos locais).
+
+
+### 1.5 Estado atual e próximos passos (passagem de trabalho, 19/12/2026)
+
+**Onde está o código:** tudo na `main` (último commit de código: `772c755`). Os branches `adaptacao-modelos-locais` e `adaptacao-etapa-2` já foram incorporados por merge direto e podem ser apagados. Repositório só local (sem remoto). Suíte: `.venv/bin/pytest -q` (258 testes, sem Ollama).
+
+**Concluído nesta sessão:** documentação consolidada; adaptação a modelos locais — etapa 1 (interface `LLMProvider`, `/no_think` só no provedor, fila de chamadas) e etapa 2 (redação no envio, auditoria `llm_call`, `request_id` em todos os eventos, campo `llm` nos registros); imports automáticos de `unittest.mock`; inventário pelo Git (respeita `.gitignore`, ignora repositórios aninhados); Project Analyst incremento 1.
+
+**Próximo, em ordem (decidido pelo usuário):**
+1. **Project Analyst — incremento 2: síntese final** (especificação completa na Seção 11.3).
+2. Project Analyst — incremento 3: auditoria da suíte de testes existente (Seção 11.4).
+3. Adaptação a modelos locais — **etapa 3**: perfis por modelo (pequeno/médio/grande) ajustando `ChunkLimits`, lotes, `num_ctx`, timeout e um fator sobre o limite de saída de cada agente; perfil sugerido por `/api/show` do Ollama (que informa família, tamanho e contexto) e trocável no `.env`. O perfil "pequeno" deve reproduzir exatamente os valores atuais. Ver `PLANO-MULTI-PROVIDER-LLM.md` (passo 5 e Seção 8.1, itens 3, 4 e 6).
+4. Etapa 4: calibração com 2 ou 3 modelos locais, incluindo o Project Analyst no benchmark (a proporção de constatações verificadas é a medida).
+5. Fase 9: orquestração multiagente e jobs em segundo plano. Provedores remotos (Gemini primeiro) só depois de tudo isso.
+
+**Como o usuário trabalha (respeitar):**
+- Responder em português brasileiro. Avançar aos poucos: cada etapa é testada pelo usuário com o modelo real antes do commit; não empurrar a próxima etapa enquanto a atual está em teste.
+- Commit só quando o usuário pedir; mensagem em português terminando com a linha de coautoria. Atualizar este documento no mesmo commit que muda comportamento (Seção 13.4) e a contagem de testes no `README.md`.
+- Os agentes **não executam** os testes do projeto analisado (só analisam, desenham e codam casos). Modelo local primeiro; nada sai da máquina.
+- Princípio do projeto: regras determinísticas decidem ou conferem; o modelo detecta e explica. Toda afirmação do modelo precisa de prova conferível.
+
+**Ambiente de teste:** Ollama local com `qwen3:4b-instruct` em CPU (~16 GiB RAM, sem GPU; respostas lentas). A porta 8000 está ocupada por outra aplicação: subir a API com `uvicorn app.main:app --host 127.0.0.1 --port 8002`. `REPOSITORY_ALLOWED_ROOTS` no `.env` autoriza `qa_orchestrator`, `eclipsee_backend` e `datacrypt/collector-core-primary` (projetos de terceiros: só leitura, local). Validações reais deixam eventos de teste no `data/qa_orchestrator.db` (inofensivos).
 
 ---
 
@@ -298,7 +322,7 @@ A execução controlada (Fase 3) e o orquestrador com Quality Gate (Fase 4) fora
 | 7b | Security Tester | **Concluída** |
 | 8 | QA Reviewer (etapas 1, 2 e 3) | **Concluída** |
 | Antes da 9 | Adaptação a modelos locais de portes diferentes: interface `LLMProvider` só com Ollama, perfis por modelo, redação no envio, auditoria de provider/modelo ([plano](PLANO-MULTI-PROVIDER-LLM.md), passos 1, 2 e 5) | Etapas 1 e 2 concluídas; etapa 3 depois do agente de análise do projeto |
-| Antes da 9 | **Agente de análise do projeto inteiro** (linguagens, frameworks, dependências, código, documentação e testes, incluindo a auditoria da suíte existente). Ordem (19/12/2026, revista no mesmo dia): **antecipado para antes da etapa 3**, porque o usuário precisa de análise de código já; os tamanhos de leitura ficam num lugar só, com os valores do 4B, para a etapa 3 ajustar depois. A etapa 4 (calibração) passa a incluí-lo no benchmark. O modelo faz as detecções e o sistema confere a prova: cada afirmação cita arquivo e linha, conferidos no arquivo real; o que não se confirma fica marcado como "não verificado" (não é apagado). A proporção confirmada serve de medida de qualidade por modelo | Planejada |
+| Antes da 9 | **Agente de análise do projeto inteiro** (linguagens, frameworks, dependências, código, documentação e testes, incluindo a auditoria da suíte existente). Ordem (19/12/2026, revista no mesmo dia): **antecipado para antes da etapa 3**, porque o usuário precisa de análise de código já; os tamanhos de leitura ficam num lugar só, com os valores do 4B, para a etapa 3 ajustar depois. A etapa 4 (calibração) passa a incluí-lo no benchmark. O modelo faz as detecções e o sistema confere a prova: cada afirmação cita arquivo e linha, conferidos no arquivo real; o que não se confirma fica marcado como "não verificado" (não é apagado). A proporção confirmada serve de medida de qualidade por modelo | Incremento 1 concluído (`772c755`); próximo: incremento 2 (Seção 11.3) |
 | 9 | Orquestração multiagente com LangGraph | Planejada |
 | 10 | Memória semântica (ChromaDB) e integrações (GitHub, CI/CD) | Planejada |
 | — | Provedores remotos de modelo (Gemini, Anthropic, OpenAI) | Planejado, depois do escopo local ([plano](PLANO-MULTI-PROVIDER-LLM.md)) |
@@ -546,12 +570,82 @@ Regras em `app/review/reports.py` (nova versão `BI-…` ou `SS-…`; achados de
 
 ## 11. Agente de Análise do Projeto — Project Analyst (`Em construção`)
 
-- **Objetivo:** o modelo lê o projeto (ou um escopo de pastas e arquivos) e detecta linguagens, frameworks, dependências, configuração, componentes, testes, documentação e riscos; o sistema confere a prova de cada afirmação.
-- **Incremento 1 (19/12/2026):** leitura, detecção por pedaço, conferência e relatório por tipo. **Incremento 2 (próximo):** síntese final pelo modelo, usando só as constatações verificadas.
-- **Fluxo:** inventário pelo Git (respeita `.gitignore`) → escopo (`paths`) → categorias (dependências, configuração, README, código, testes, documentação; binários, lockfiles e gerados ficam de fora) → leitura com redação completa → pedaços de até 3.500 caracteres com número de linha (arquivos pequenos juntos, grandes divididos sem quebrar linha) → uma chamada por pedaço com JSON Schema (`file` restrito aos arquivos do pedaço, até 8 constatações) → conferência → SQLite (`project_analyses`, `PA-…`).
-- **Conferência da prova (`app/project_analysis/verification.py`):** cada constatação traz `file`, `line` e `evidence` (trecho literal). É `verificada` se o trecho existe no arquivo mostrado (na linha citada, a até 2 linhas — linha ajustada —, em outra linha do arquivo ou atravessando linhas); senão fica `não verificada` com o motivo (trecho não encontrado, arquivo fora do pedaço, sem trecho). Nada é apagado. A proporção verificada é a medida de qualidade por modelo.
-- **Limites (`ChunkLimits`, valores do 4B; a etapa 3 vai ajustá-los por modelo):** 3.500 caracteres por pedaço, 300 por linha, arquivos até 200 KB, `max_chunks` padrão 12. A ordem de leitura prioriza dependências, configuração e README, depois código, testes e documentação; o que não coube aparece na cobertura (`files_not_analyzed`). Para após 3 pedaços seguidos com erro.
-- **Custo no 4B em CPU:** cada pedaço leva de ~30 s a 2 min. `collector-core-primary` inteiro = 188 pedaços (horas); `app/api/routes` = 23 pedaços.
+- **Objetivo:** o modelo lê o projeto (ou um escopo de pastas e arquivos) e detecta linguagens, frameworks, dependências, configuração, componentes, testes, documentação e riscos; o sistema confere a prova de cada afirmação. Decisões do usuário (19/12/2026): **o modelo faz as detecções** (funciona em qualquer linguagem) e **o sistema confere a prova** (pensando também em quem usa modelos locais mais robustos).
+- **Estado:** incremento 1 concluído (commit `772c755`); **incremento 2 é o próximo trabalho** (Seção 11.3); incremento 3 planejado (Seção 11.4).
+
+### 11.1 Incremento 1 — leitura, detecção por pedaço e conferência (`Concluído`)
+
+- **Código:** `app/project_analysis/chunking.py` (categorias, leitura redigida, pedaços), `app/project_analysis/verification.py` (conferência), `app/project_analysis/service.py` (fluxo, cobertura, relatório `render_report`), `app/agents/project_analyst.py` (prompt e JSON Schema), `app/api/project_analyses.py` (rotas), `ProjectAnalysisStore` em `app/storage/audit_store.py` (tabela `project_analyses`), testes em `tests/test_project_analyses.py`.
+- **Fluxo:** inventário pelo Git (respeita `.gitignore`) → escopo (`paths`, relativos à raiz; `..` e caminhos absolutos recusados) → categorias (dependências, configuração, README, código, testes, documentação; binários, lockfiles e gerados ficam de fora) → leitura com redação completa → pedaços de até 3.500 caracteres com número de linha (arquivos pequenos juntos, grandes divididos sem quebrar linha) → uma chamada por pedaço com JSON Schema (`file` restrito aos arquivos do pedaço; até 6 constatações; ordem `file, line, evidence, statement, kind` — o tipo vem **depois** da frase, porque o modelo escreve na ordem do schema e, com o tipo primeiro, nunca usava `risco`) → conferência → SQLite (`PA-…`, constatações `F-…`).
+- **Conferência:** `verificada` se o trecho existe no arquivo mostrado — na linha citada, a até 2 linhas (linha ajustada, guarda `cited_line`), em outra linha do arquivo ou atravessando linhas. Compara conteúdo, não formatação: ignora marcação Markdown (`*`, `_`, `` ` ``), espaços e quebras de linha, `\n` escrito por extenso, número de linha copiado e o `…` que a leitura acrescenta em linhas longas. Senão fica `não verificada` com o motivo. Nada é apagado; a proporção verificada é a medida de qualidade por modelo.
+- **Limites (`ChunkLimits`, valores do 4B; a etapa 3 vai ajustá-los por modelo):** 3.500 caracteres por pedaço, 300 por linha, arquivos até 200 KB, `max_chunks` padrão 12 (máx. 300). Ordem de leitura: dependências, configuração, README, código, testes, documentação; o que não coube aparece na cobertura (`files_not_analyzed`). Para após 3 pedaços seguidos com erro.
+- **Validação real (`collector-core-primary`, escopo `app/api/routes/auth.py`, `app/api/routes/siconfi.py`, `requirements.txt`, `README.md`, 6 pedaços):**
+
+  | Rodada | Constatações | Verificadas | Tipadas como `risco` | Tempo por pedaço |
+  |---|---|---|---|---|
+  | `PA-e9e888ba4009` (prompt inicial, 8 por pedaço, tipo antes da frase) | 48 | 71% (83% reaplicando a conferência atual) | 0 | 3,3 min |
+  | `PA-87fb5c92a936` (6 por pedaço, tipo depois da frase, frases ≤ 25 palavras) | 36 | 81% | 9 | 1,9 min |
+
+  Os riscos de injeção de SQL apontados são reais (`uf`, `cod_ibge`, `codigos_ibge` em f-strings de consultas DuckDB no `siconfi.py`). Limitações observadas no 4B: riscos exagerados quando falta contexto de outro arquivo (F-021/F-026 tratam `indicador.value`, que é um `Enum` fixo, como possível injeção), uma classificação errada (F-024 `GOLD_PATH` como dependência), e a rota `/me` atribuída ao arquivo errado nas duas rodadas (barrada pela conferência). As não verificadas restantes são, em geral, consultas que o modelo "reescreveu" com `...`.
+- **Custo no 4B em CPU:** ~1,9 min por pedaço. `app/api/routes` = 23 pedaços (~45 min); `collector-core-primary` inteiro = 188 pedaços (~6 h). Para projetos grandes, analisar por escopo.
+
+### 11.2 Como testar
+
+```bash
+curl -s -X POST http://127.0.0.1:8002/project-analyses -H "Content-Type: application/json" \
+  -d '{"repository_path":"/home/esquilage/datacrypt/collector-core-primary","requested_by":"voce","paths":["app/api/routes/auth.py","app/api/routes/siconfi.py","requirements.txt","README.md"],"max_chunks":6}' \
+  | jq '{id, status, summary}'
+curl -s http://127.0.0.1:8002/project-analyses/PA-…/report
+```
+
+### 11.3 Incremento 2 — síntese final (`Próximo`; especificação para quem assumir)
+
+**Objetivo:** depois da leitura por pedaços, o modelo junta as constatações **verificadas** numa análise geral do projeto, sem ler o código de novo e sem acrescentar fatos.
+
+**Entrada da síntese (montada de forma determinística):**
+- constatações verificadas em forma compacta: `F-012 [risco] frase — arquivo:linha` (sem o trecho, para caber);
+- resumos por pedaço (`chunk_summaries`), cortados;
+- inventário determinístico e cobertura (pedaços lidos de quantos, arquivos não lidos, número de não verificadas).
+
+**Caber no 4B (contexto de 4.096 tokens):** se a entrada passar de um teto (ex.: 3.500 caracteres, num `SynthesisLimits` ao lado de `ChunkLimits` para a etapa 3 ajustar), fazer em dois níveis: uma chamada por grupo de tipos (riscos; componentes e configuração; frameworks, dependências e linguagens; testes e documentação), cada uma devolvendo um resumo curto que **já cita os `F-…`**; depois uma chamada final que combina esses resumos. Projetos pequenos: uma chamada só.
+
+**Saída (texto com títulos fixos, como o Bug Investigator):**
+1. Visão geral do projeto
+2. Linguagens, frameworks e dependências
+3. Arquitetura e componentes
+4. Testes
+5. Documentação
+6. Riscos priorizados — cada risco com prioridade (alta/média/baixa) e justificativa; riscos repetidos agrupados numa entrada que cita todos os `F-…` (ex.: os vários pontos de injeção de SQL do `siconfi.py` viram um risco só)
+7. Recomendações (recomendado, não executado)
+8. Limites desta análise (cobertura, não verificadas, o que não foi lido)
+
+**Regras e conferência determinística (mesmo espírito do `check_citations` do Bug Investigator):**
+- toda afirmação cita `[F-012]`; conferir que cada `F-…` citado existe e é **verificado** (citar não verificado ou inexistente = citação inválida, listada no relatório);
+- seções 2, 3 e 6 sem nenhuma citação geram aviso;
+- a síntese não pode trazer arquivo, rota ou biblioteca que não apareça nas constatações citadas (aviso de "nome sem base", como `invented-name` do QA Reviewer);
+- quando um risco depender de contexto que o modelo não viu (caso do `Enum` acima), pedir que marque "a confirmar" em vez de afirmar.
+
+**API e persistência:**
+- `POST /project-analyses` ganha `synthesize: bool = true`; se a síntese falhar, a leitura por pedaços continua salva e o status fica `partial`;
+- `POST /project-analyses/{id}/synthesis` refaz só a síntese de uma análise existente, **sem reler o código** — permite iterar o prompt da síntese em minutos sobre `PA-87fb5c92a936`, em vez de repetir os ~12 min de leitura;
+- campo `synthesis` no registro: `report`, `sections`, `citation_check`, `calls`, `duration_seconds`;
+- relatório Markdown: a síntese vem primeiro; as seções atuais por tipo viram apêndice ("Constatações detalhadas").
+
+**Testes esperados:** modelo simulado com citações válidas e inválidas; caminho em dois níveis quando há muitas constatações; falha da síntese preservando a leitura; refazer a síntese de uma análise salva; nenhuma constatação não verificada usada como base.
+
+**Validação real sugerida:** refazer a síntese sobre `PA-87fb5c92a936` e conferir se os vários pontos de injeção viram um risco agrupado e priorizado, se o token em cabeçalho aparece e se o `Enum` vira "a confirmar".
+
+### 11.4 Incremento 3 — auditoria da suíte de testes existente (`Planejado`)
+
+- Aplicar as regras determinísticas de `app/review/generated_tests.py` (sem `assert`, verificação fraca, `sleep`, exceção engolida, rota errada, status divergente do declarado) aos testes **já existentes** do projeto analisado, sem modelo.
+- Cruzar testes × unidades extraídas por AST (Fase 5) para listar rotas e funções que nenhum teste chama (ex.: o ramo com usuário e senha de `parse_telethon_proxy` no `eclipsee_backend`, nunca coberto).
+- Entregar o resultado como constatações já verificadas (tipo `teste`/`risco`) para a síntese usar.
+
+### 11.5 Ajustes menores observados (não bloqueiam)
+
+- Normalizar barras invertidas na conferência (F-031: o modelo copiou `\.` onde o arquivo tem `\\.`).
+- Classificação: `GOLD_PATH` (variável de caminho) saiu como `dependencia`; avaliar exemplos no prompt.
+- O inventário não detecta FastAPI por nome de arquivo; a síntese deve se apoiar nas constatações do modelo.
 
 ## 12. Referência de API, Configuração e Operação Local
 
@@ -676,6 +770,9 @@ curl -X POST http://127.0.0.1:8002/reviews -H "Content-Type: application/json" \
 | 15 | `d49150f` | `2026-12-19` | Lucas | **Adaptação a modelos locais, etapa 2**: `GuardedProvider` (redação no envio de PEM/`sk-`/GitHub/AWS/Slack e evento `llm_call` por chamada), `app/core/redaction.py`, redação completa do texto livre do QA Analyst, `/health` com provedor e campo `llm` nos registros. Validado com o Ollama real no `eclipsee_backend` (`TD-94d3ee203b83`, `AP-dd97cb6e4225`, `TD-cf4a728cc715`). *(240 testes)* | branch `adaptacao-etapa-2` |
 | 16 | `42932f2` | `2026-12-19` | Lucas | **Documentação**: histórico dos commits da etapa 2. | branch `adaptacao-etapa-2` |
 | 17 | `10fb3e9` | `2026-12-19` | Lucas | **Imports de `unittest.mock` e `request_id` em todos os eventos**: validador completa `patch`/`MagicMock`/`AsyncMock` e afins; `RequestIdMiddleware` liga cada `llm_call` à requisição (`X-Request-ID` em todas as rotas). *(244 testes)* | branch `adaptacao-etapa-2` |
+| 18 | `e4dd4e0` | `2026-12-19` | Lucas | **Documentação**: histórico dos ajustes pós-etapa 2. Branch `adaptacao-etapa-2` incorporado à `main` (fast-forward). | `main` |
+| 19 | `96eccf5` | `2026-12-19` | Lucas | **Inventário respeita `.gitignore` e ignora repositórios aninhados** (`git ls-files`, `file_listing`). *(247 testes)* | `main` |
+| 20 | `772c755` | `2026-12-19` | Lucas | **Project Analyst, incremento 1**: `/project-analyses`, pedaços, detecção tipada, conferência da prova, cobertura e relatório; validado em `PA-e9e888ba4009` e `PA-87fb5c92a936`. *(258 testes)* | `main` |
 
 ### 13.2 Marcos cronológicos pré-commit inicial (conforme `docs/08-changelog.md`)
 

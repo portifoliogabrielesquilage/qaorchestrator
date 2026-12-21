@@ -758,6 +758,17 @@ class ProjectAnalysisStore(AuditStore):
                 ),
             )
 
+    def update_analysis(self, analysis: dict[str, Any]) -> None:
+        with self._connect() as connection:
+            connection.execute(
+                "UPDATE project_analyses SET status = ?, payload = ? WHERE id = ?",
+                (
+                    analysis["status"],
+                    json.dumps(analysis, ensure_ascii=False),
+                    analysis["id"],
+                ),
+            )
+
     def get_analysis(self, analysis_id: str) -> dict[str, Any] | None:
         with self._connect() as connection:
             row = connection.execute(

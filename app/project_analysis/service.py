@@ -18,6 +18,11 @@ from app.project_analysis.chunking import (
     build_chunks,
     read_project_files,
 )
+from app.project_analysis.synthesis import (
+    DEFAULT_SYNTHESIS_LIMITS,
+    SynthesisLimits,
+    run_synthesis,
+)
 from app.project_analysis.verification import verify_finding
 from app.repositories.inspector import RepositoryInspector
 from app.storage.audit_store import ProjectAnalysisStore
@@ -35,6 +40,10 @@ CATEGORY_LABELS = {
 
 
 class ProjectAnalystUnavailableError(RuntimeError):
+    pass
+
+
+class ProjectAnalysisNotFoundError(LookupError):
     pass
 
 
@@ -143,9 +152,22 @@ def coverage_report(
     }
 
 
+def _render_synthesis_section(synthesis: dict[str, Any]) -> list[str]:
+    check = synthesis.get("citation_check") or {}
+    lines = [
+        "",
+        synthesis["report"],
+    ]
+    if check.get("warnings"):
+        lines += ["", "### Conferência da síntese", ""]
+        lines += [f"- {warning}" for warning in check["warnings"]]
+    return lines
+
+
 def render_report(analysis: dict[str, Any]) -> str:
     coverage = analysis["coverage"]
     counts = analysis["summary"]
+    synthesis = analysis.get("synthesis")
     lines = [
         f"# Análise do projeto {analysis['id']}",
         "",
@@ -155,6 +177,18 @@ def render_report(analysis: dict[str, Any]) -> str:
         f"- Modelo: {analysis['llm']['model']} ({analysis['llm']['provider']}) · status: {analysis['status']}",
         f"- Constatações: {counts['findings']} · verificadas: {counts['verified']} · não verificadas: {counts['unverified']}"
         + (f" ({counts['verified_ratio']:.0%} verificadas)" if counts["findings"] else ""),
+    ]
+    if synthesis:
+        lines.append(
+            f"- Síntese: modo `{synthesis.get('mode', 'single')}` · {synthesis.get('calls', 1)} chamada(s) · "
+            f"citações válidas: {'sim' if (synthesis.get('citation_check') or {}).get('citations_valid') else 'não'}"
+        )
+        lines.append(f"- Status da síntese: {analysis.get('synthesis_status', 'completed')}")
+        lines += _render_synthesis_section(synthesis)
+        lines += ["", "---", "", "# Apêndice — Constatações detalhadas"]
+    elif analysis.get("synthesis_error"):
+        lines += ["", f"> Síntese não gerada: {analysis['synthesis_error']}"]
+    lines += [
         "",
         "## Cobertura da leitura",
         "",
@@ -210,11 +244,13 @@ class ProjectAnalysisService:
         inspector: RepositoryInspector,
         audit: AuditLog,
         limits: ChunkLimits = DEFAULT_LIMITS,
+        synthesis_limits: SynthesisLimits = DEFAULT_SYNTHESIS_LIMITS,
     ) -> None:
         self.store = store
         self.inspector = inspector
         self.audit = audit
         self.limits = limits
+        self.synthesis_limits = synthesis_limits
 
     async def create(
         self,
@@ -224,6 +260,7 @@ class ProjectAnalysisService:
         paths: list[str] | None,
         max_chunks: int,
         request_id: str | None,
+        synthesize: bool = True,
     ) -> dict[str, Any]:
         started = perf_counter()
         root = self.inspector.validate_path(repository_path)
@@ -294,12 +331,20 @@ class ProjectAnalysisService:
             "requested_by": requested_by,
             "paths": paths or [],
             "status": status,
+            "synthesis_status": (
+                "not_requested" if not synthesize else ("pending" if analyzed else "not_run")
+            ),
             "source_note": (
                 "Constatações geradas pelo modelo a partir do código lido; cada uma cita arquivo, linha e "
                 "trecho, conferidos pelo sistema. Nada foi executado. As não verificadas precisam de "
                 "conferência humana."
             ),
-            "options": {"max_chunks": max_chunks, "max_chunk_chars": self.limits.max_chunk_chars},
+            "options": {
+                "max_chunks": max_chunks,
+                "max_chunk_chars": self.limits.max_chunk_chars,
+                "synthesize": synthesize,
+                "max_synthesis_input_chars": self.synthesis_limits.max_input_chars,
+            },
             "inventory": {
                 "languages": inventory.languages,
                 "frameworks": inventory.frameworks,
@@ -323,7 +368,20 @@ class ProjectAnalysisService:
             "llm": describe_llm(),
             "duration_seconds": round(perf_counter() - started, 3),
         }
+        if synthesize and analyzed:
+            try:
+                synthesis = await run_synthesis(analysis, self.synthesis_limits)
+            except (LLMError, ValueError) as error:
+                analysis["synthesis"] = None
+                analysis["synthesis_error"] = str(error)[:300]
+                analysis["warnings"].append(f"Síntese não gerada: {analysis['synthesis_error']}")
+                analysis["synthesis_status"] = "failed"
+            else:
+                analysis["synthesis"] = synthesis
+                analysis["synthesis_status"] = "completed"
+                analysis["duration_seconds"] = round(perf_counter() - started, 3)
         self.store.save_analysis(analysis)
+        synthesis_data = analysis.get("synthesis") or {}
         self.audit.record(
             request_id=request_id,
             operation="project_analysis",
@@ -331,11 +389,58 @@ class ProjectAnalysisService:
             requester=requested_by,
             repository_path=str(root),
             analysis_id=analysis["id"],
-            status=status,
+            status=analysis["status"],
             chunks_total=coverage["chunks_total"],
             chunks_analyzed=coverage["chunks_analyzed"],
             findings=len(findings),
             verified=verified_count,
+            synthesized=bool(synthesis_data),
+            synthesis_calls=synthesis_data.get("calls", 0),
+            citations_valid=(synthesis_data.get("citation_check") or {}).get("citations_valid"),
+            synthesis_status=analysis["synthesis_status"],
             duration_seconds=analysis["duration_seconds"],
+        )
+        return analysis
+
+    async def resynthesize(
+        self,
+        *,
+        analysis_id: str,
+        requested_by: str | None = None,
+        request_id: str | None = None,
+    ) -> dict[str, Any]:
+        """Refaz só a síntese de uma análise existente, sem reler o código."""
+        analysis = self.store.get_analysis(analysis_id)
+        if analysis is None:
+            raise ProjectAnalysisNotFoundError("Análise não encontrada.")
+        if not await get_llm_provider().health_check():
+            raise ProjectAnalystUnavailableError("O modelo não está disponível.")
+
+        synthesis = await run_synthesis(analysis, self.synthesis_limits)
+        analysis["synthesis"] = synthesis
+        analysis["synthesis_status"] = "completed"
+        analysis.pop("synthesis_error", None)
+        read_warnings = [w for w in analysis.get("warnings") or [] if not w.startswith("Síntese não gerada:")]
+        analysis["warnings"] = read_warnings
+        chunk_errors = analysis.get("chunk_errors") or []
+        chunks_analyzed = (analysis.get("coverage") or {}).get("chunks_analyzed", 0)
+        if not chunk_errors and not read_warnings:
+            analysis["status"] = "completed"
+        elif chunks_analyzed:
+            analysis["status"] = "partial"
+        self.store.update_analysis(analysis)
+        self.audit.record(
+            request_id=request_id,
+            operation="project_analysis_synthesis",
+            agent=self.AGENT,
+            requester=requested_by or analysis.get("requested_by", ""),
+            repository_path=analysis["repository_path"],
+            analysis_id=analysis["id"],
+            status=analysis["status"],
+            synthesis_mode=synthesis["mode"],
+            synthesis_calls=synthesis["calls"],
+            citations_valid=synthesis["citation_check"]["citations_valid"],
+            synthesis_status=analysis["synthesis_status"],
+            duration_seconds=synthesis["duration_seconds"],
         )
         return analysis

@@ -10,6 +10,7 @@ from app.core.audit import current_request_id
 from app.core.llm import LLMError
 from app.core.metrics import metrics
 from app.project_analysis.service import (
+    ProjectAnalysisNotFoundError,
     ProjectAnalysisService,
     ProjectAnalystUnavailableError,
     render_report,
@@ -35,6 +36,11 @@ class ProjectAnalysisCreate(BaseModel):
     paths: list[str] | None = Field(default=None, max_length=50)
     # Cada pedaço é uma chamada ao modelo (~30 s a 2 min no 4B em CPU).
     max_chunks: int = Field(default=12, ge=1, le=300)
+    synthesize: bool = Field(default=True)
+
+
+class ProjectAnalysisSynthesisRequest(BaseModel):
+    requested_by: str | None = Field(default=None, min_length=1, max_length=100)
 
 
 @router.post("/project-analyses", status_code=status.HTTP_201_CREATED)
@@ -47,10 +53,39 @@ async def create_project_analysis(body: ProjectAnalysisCreate) -> dict[str, Any]
             paths=body.paths,
             max_chunks=body.max_chunks,
             request_id=current_request_id(),
+            synthesize=body.synthesize,
         )
     except RepositoryAccessError as error:
         metrics.finish(started_at, success=False)
         raise HTTPException(status_code=403, detail=str(error)) from error
+    except ValueError as error:
+        metrics.finish(started_at, success=False)
+        raise HTTPException(status_code=400, detail=str(error)) from error
+    except ProjectAnalystUnavailableError as error:
+        metrics.finish(started_at, success=False)
+        raise HTTPException(status_code=503, detail=str(error)) from error
+    except LLMError as error:
+        metrics.finish(started_at, success=False)
+        raise HTTPException(status_code=502, detail=f"Falha ao consultar o modelo: {error}") from error
+    metrics.finish(started_at, success=True)
+    return analysis
+
+
+@router.post("/project-analyses/{analysis_id}/synthesis")
+async def resynthesize_project_analysis(
+    analysis_id: str,
+    body: ProjectAnalysisSynthesisRequest | None = None,
+) -> dict[str, Any]:
+    started_at = metrics.start()
+    try:
+        analysis = await _service().resynthesize(
+            analysis_id=analysis_id,
+            requested_by=body.requested_by if body else None,
+            request_id=current_request_id(),
+        )
+    except ProjectAnalysisNotFoundError as error:
+        metrics.finish(started_at, success=False)
+        raise HTTPException(status_code=404, detail=str(error)) from error
     except ValueError as error:
         metrics.finish(started_at, success=False)
         raise HTTPException(status_code=400, detail=str(error)) from error

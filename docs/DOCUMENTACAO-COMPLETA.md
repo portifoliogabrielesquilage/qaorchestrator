@@ -64,9 +64,9 @@ Construir um ecossistema local de agentes especializados em **Quality Assurance 
 | `BugInvestigator` (localização, trechos, `git log`, citações) | `BI-…` | Implementado e validado |
 | `SecurityTester` (regras AST, triagem, casos fixos, `qg-2`) | `SS-…`, `SF-…` | Implementado e validado |
 | `QAReviewer` (revisão de `AP-`, `TD-`, `BI-`, `SS-`, provas) | `RV-…` | Implementado e validado |
-| `ProjectAnalyst` (análise do projeto ou de um escopo, com prova conferida) — incremento 1, sem síntese final | `PA-…`, `F-…` | Implementado e validado (incremento 2 pendente) |
-| Persistência SQLite (`data/qa_orchestrator.db`) | 10 tabelas | Implementado |
-| Suíte automatizada (independente do Ollama) | **257 testes** (`testpaths = tests`) | Coletada e validada nas fases |
+| `ProjectAnalyst` (análise do projeto ou de um escopo, com prova conferida e síntese final) | `PA-…`, `F-…` | Incremento 1 validado; incremento 2 implementado (em validação real) |
+| Persistência SQLite (`data/qa_orchestrator.db`) | 11 tabelas | Implementado |
+| Suíte automatizada (independente do Ollama) | **263 testes** (`testpaths = tests`) | Coletada e validada nas fases |
 
 ### 1.4 Pendências e limitações conhecidas
 
@@ -598,7 +598,7 @@ curl -s -X POST http://127.0.0.1:8002/project-analyses -H "Content-Type: applica
 curl -s http://127.0.0.1:8002/project-analyses/PA-…/report
 ```
 
-### 11.3 Incremento 2 — síntese final (`Próximo`; especificação para quem assumir)
+### 11.3 Incremento 2 — síntese final (`Implementado; aguardando validação real`)
 
 **Objetivo:** depois da leitura por pedaços, o modelo junta as constatações **verificadas** numa análise geral do projeto, sem ler o código de novo e sem acrescentar fatos.
 
@@ -707,7 +707,7 @@ pytest -q                           # suíte offline (257 testes)
 | Investigação | `POST /bug-investigations`, `GET /bug-investigations`, `GET /bug-investigations/{id}`, `GET /bug-investigations/{id}/report` | `422` sem campo de relato; `BI-…` |
 | Segurança | `POST /security-scans`, `GET /security-scans`, `GET /security-scans/{id}`, `GET /security-scans/{id}/report`, `POST /security-scans/{id}/findings/{fid}/dismiss` | `triage`, `max_triage`, `generate_cases`; `dismiss` exige token |
 | Revisão | `POST /reviews`, `GET /reviews`, `GET /reviews/{id}`, `GET /reviews/{id}/report`, `GET /reviews/{id}/diff` | `target_id` (`AP-`/`TD-`/`BI-`/`SS-`), `use_model`, `suggest_fixes` |
-| Análise do projeto | `POST /project-analyses`, `GET /project-analyses`, `GET /project-analyses/{id}`, `GET /project-analyses/{id}/report` | `paths` (escopo relativo à raiz; vazio = projeto inteiro), `max_chunks` (1–300, padrão 12) |
+| Análise do projeto | `POST /project-analyses`, `POST /project-analyses/{id}/synthesis`, `GET /project-analyses`, `GET /project-analyses/{id}`, `GET /project-analyses/{id}/report` | `paths` (escopo relativo à raiz; vazio = projeto inteiro), `max_chunks` (1–300, padrão 12), `synthesize` (padrão `true`) |
 
 ### 12.4 Exemplos rápidos de uso (`curl`)
 

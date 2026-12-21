@@ -8,7 +8,8 @@ from httpx import ASGITransport, AsyncClient
 from app.core.llm import LLMError
 from app.main import app, repository_inspector
 from app.project_analysis.chunking import ChunkLimits, build_chunks, categorize, read_project_files
-from app.project_analysis.service import parse_chunk_response, select_scope
+from app.project_analysis.service import parse_chunk_response, render_report, select_scope
+from app.project_analysis.synthesis import SynthesisLimits, check_synthesis_citations, run_synthesis
 from app.project_analysis.verification import verify_finding
 
 ROUTES = '''from fastapi import APIRouter, Depends
@@ -152,8 +153,31 @@ def test_scope_selects_folders_without_prefix_confusion_and_rejects_escapes() ->
 # --- de ponta a ponta pela API --------------------------------------------------------
 
 
+def fake_synthesis_report() -> str:
+    return "\n".join([
+        "## Visão geral do projeto",
+        "API de itens em Python [F-001].",
+        "## Linguagens, frameworks e dependências",
+        "Usa `httpx` sem versão fixada [F-003].",
+        "## Arquitetura e componentes",
+        "Rota GET em `app/routes.py` [F-001].",
+        "## Testes",
+        "Sem constatações verificadas detalhadas para testes.",
+        "## Documentação",
+        "Sem constatações verificadas detalhadas para documentação.",
+        "## Riscos priorizados",
+        "- Baixa: `httpx` sem versão fixada [F-003].",
+        "## Recomendações",
+        "- Fixar versão de `httpx` [F-003] (recomendado, não executado).",
+        "## Limites desta análise",
+        "Cobertura parcial conforme metadados; 1 constatação não verificada.",
+    ])
+
+
 def fake_model(**kwargs) -> str:
-    """Uma constatação verdadeira e uma inventada para cada pedaço."""
+    """Uma constatação verdadeira e uma inventada para cada pedaço; síntese quando sem schema."""
+    if kwargs.get("response_schema") is None:
+        return fake_synthesis_report()
     files = kwargs["response_schema"]["properties"]["findings"]["items"]["properties"]["file"]["enum"]
     prompt = kwargs["user_prompt"]
     findings = []
@@ -192,9 +216,16 @@ async def test_api_end_to_end_with_verified_and_unverified_findings(repo: Path) 
     assert [f["statement"] for f in unverified] == ["Rota exige autenticação."]
     assert body["coverage"]["files_not_analyzed"] == [] and body["coverage"]["chunks_analyzed"] >= 1
     assert body["llm"]["provider"] == "ollama"
+    assert body["synthesis"]["mode"] == "single" and body["synthesis"]["calls"] == 1
+    assert body["synthesis"]["citation_check"]["citations_valid"] is True
+    assert body["synthesis"]["citation_check"]["unsupported_names"] == []
+    assert body["synthesis"]["citation_check"]["warnings"] == []
     assert fetched.json()["id"] == body["id"]
     assert listed.json()[0]["id"] == body["id"]
     text = report.text
+    assert "## Visão geral do projeto" in text
+    assert "# Apêndice — Constatações detalhadas" in text
+    assert text.index("## Visão geral do projeto") < text.index("# Apêndice — Constatações detalhadas")
     assert "## Componentes e responsabilidades" in text and "Rota GET de item por ID." in text
     assert "## Não verificadas" in text and "trecho não encontrado no arquivo" in text
 
@@ -250,3 +281,209 @@ def test_verification_ignores_formatting_but_not_content(repo: Path) -> None:
     assert joined["verified"]
     rewritten = verify_finding(finding(line=12, evidence="def criar_item(dados: dict, ...):"), routes)
     assert not rewritten["verified"]
+
+
+# --- síntese final (incremento 2) -----------------------------------------------------
+
+
+def sample_analysis_for_synthesis() -> dict:
+    return {
+        "id": "PA-sintese001",
+        "repository_path": "/tmp/repo",
+        "requested_by": "ana",
+        "paths": [],
+        "status": "completed",
+        "source_note": "Nota.",
+        "inventory": {
+            "languages": ["Python"],
+            "frameworks": [],
+            "file_listing": "git",
+            "files": 4,
+            "test_files": 1,
+        },
+        "coverage": {
+            "files_in_scope": 4,
+            "files_analyzable": 4,
+            "files_analyzed": 4,
+            "files_partial": [],
+            "files_not_analyzed": [],
+            "files_skipped": {},
+            "chunks_total": 2,
+            "chunks_analyzed": 2,
+            "by_category": {"codigo": {"arquivos": 2, "analisados": 2, "parciais": 0}},
+        },
+        "summary": {"findings": 3, "verified": 2, "unverified": 1, "verified_ratio": 0.667, "by_kind": {"risco": 1, "componente": 1}},
+        "findings": [
+            {"id": "F-001", "kind": "componente", "statement": "Rota GET /itens retorna item.", "file": "app/routes.py", "line": 6, "evidence": '@router.get("/{item_id}")', "verified": True, "verification": "confere"},
+            {"id": "F-002", "kind": "risco", "statement": "Consulta SQL usa f-string com uf.", "file": "app/siconfi.py", "line": 20, "evidence": 'f"SELECT * FROM t WHERE uf={uf}"', "verified": True, "verification": "confere"},
+            {"id": "F-003", "kind": "risco", "statement": "Achado inventado sobre redis.", "file": "app/cache.py", "line": 5, "evidence": "redis.get()", "verified": False, "verification": "trecho não encontrado no arquivo"},
+        ],
+        "chunk_summaries": [{"chunk": 1, "files": ["app/routes.py"], "summary": "Define rotas de itens."}],
+        "chunk_errors": [],
+        "warnings": [],
+        "llm": {"provider": "ollama", "model": "qwen3:4b-instruct"},
+    }
+
+
+def test_synthesis_citation_check_flags_invalid_unverified_missing_and_unsupported() -> None:
+    analysis = sample_analysis_for_synthesis()
+    report = "\n".join([
+        "## Visão geral do projeto",
+        "Projeto com rotas de itens [F-001].",
+        "## Linguagens, frameworks e dependências",
+        "Usa `django` sem citar nada.",
+        "## Arquitetura e componentes",
+        "Rota `/admin` em `app/outro.py` [F-001].",
+        "## Testes",
+        "Sem detalhes.",
+        "## Documentação",
+        "Sem detalhes.",
+        "## Riscos priorizados",
+        "- Alta: SQL com f-string [F-002]. Cache ruim [F-003] e erro [F-999].",
+        "## Recomendações",
+        "- Parametrizar SQL [F-002] (recomendado, não executado).",
+        "## Limites desta análise",
+        "1 não verificada.",
+    ])
+
+    check = check_synthesis_citations(report, analysis)
+    assert check["citations_valid"] is False
+    assert check["valid_citations"] == ["F-001", "F-002"]
+    assert check["unverified_citations"] == ["F-003"]
+    assert check["unknown_citations"] == ["F-999"]
+    assert check["sections_without_citations"] == ["Linguagens, frameworks e dependências"]
+    unsupported = {item["name"] for item in check["unsupported_names"]}
+    assert "django" in unsupported
+    assert "app/outro.py" in unsupported
+    assert "/admin" in unsupported
+    assert check["warnings"]
+
+
+def test_synthesis_citation_check_rejects_structural_and_unsupported_warnings() -> None:
+    analysis = sample_analysis_for_synthesis()
+    report = "\n".join([
+        "## Visão geral do projeto",
+        "Projeto com rotas de itens [F-001].",
+        "## Linguagens, frameworks e dependências",
+        "Usa `django` sem evidência.",
+        "## Arquitetura e componentes",
+        "Rota GET [F-001].",
+        "## Riscos priorizados",
+        "- Baixa: risco identificado [F-002].",
+        "## Recomendações",
+        "- Revisar o risco [F-002].",
+        "## Limites desta análise",
+        "Cobertura parcial.",
+    ])
+
+    check = check_synthesis_citations(report, analysis)
+
+    assert check["citations_valid"] is False
+    assert "Testes" in check["missing_sections"]
+    assert "Documentação" in check["missing_sections"]
+    assert "Linguagens, frameworks e dependências" in check["sections_without_citations"]
+    assert any(item["name"] == "django" for item in check["unsupported_names"])
+
+
+@pytest.mark.asyncio
+async def test_synthesis_uses_two_levels_and_never_sends_unverified_findings() -> None:
+    analysis = sample_analysis_for_synthesis()
+    # Acrescenta constatações verificadas suficientes para estourar um teto curto.
+    for index in range(4, 14):
+        kind = "risco" if index % 2 == 0 else "componente"
+        analysis["findings"].append({
+            "id": f"F-{index:03d}",
+            "kind": kind,
+            "statement": f"Constatação verificada número {index} sobre comportamento em módulo analisado.",
+            "file": "app/siconfi.py",
+            "line": index * 2,
+            "evidence": f"linha_{index}",
+            "verified": True,
+            "verification": "confere",
+        })
+    prompts_seen: list[str] = []
+
+    def fake_two_level(**kwargs) -> str:
+        prompts_seen.append(kwargs["user_prompt"])
+        if "grupo '" in kwargs["user_prompt"]:
+            return "- Resumo agrupado [F-002, F-004]."
+        return fake_synthesis_report().replace("[F-001]", "[F-002]")
+
+    with patch("app.core.llm.llm_provider.chat", new_callable=AsyncMock) as chat:
+        chat.side_effect = fake_two_level
+        synthesis = await run_synthesis(analysis, SynthesisLimits(max_input_chars=600))
+
+    assert synthesis["mode"] == "two_level"
+    assert synthesis["calls"] >= 3  # ao menos 2 grupos + síntese final
+    assert all("F-003" not in prompt and "redis" not in prompt for prompt in prompts_seen)
+
+
+@pytest.mark.asyncio
+async def test_synthesis_failure_keeps_chunk_reading_and_marks_partial(repo: Path) -> None:
+    def fail_only_synthesis(**kwargs) -> str:
+        if kwargs.get("response_schema") is None:
+            raise LLMError("timeout na síntese")
+        return fake_model(**kwargs)
+
+    async with client() as c:
+        with (
+            patch("app.core.llm.llm_provider.health_check", new_callable=AsyncMock) as check,
+            patch("app.core.llm.llm_provider.chat", new_callable=AsyncMock) as chat,
+        ):
+            check.return_value = True
+            chat.side_effect = fail_only_synthesis
+            created = await c.post("/project-analyses", json={"repository_path": str(repo), "requested_by": "ana"})
+
+    body = created.json()
+    assert created.status_code == 201
+    assert body["status"] == "completed"
+    assert body["synthesis_status"] == "failed"
+    assert body["synthesis"] is None
+    assert "timeout na síntese" in body["synthesis_error"]
+    assert body["summary"]["verified"] == 2
+    assert any("Síntese não gerada" in w for w in body["warnings"])
+
+
+@pytest.mark.asyncio
+async def test_resynthesize_saved_analysis_without_rereading_files(repo: Path) -> None:
+    async with client() as c:
+        with (
+            patch("app.core.llm.llm_provider.health_check", new_callable=AsyncMock) as check,
+            patch("app.core.llm.llm_provider.chat", new_callable=AsyncMock) as chat,
+        ):
+            check.return_value = True
+            chat.side_effect = fake_model
+            created = await c.post(
+                "/project-analyses",
+                json={"repository_path": str(repo), "requested_by": "ana", "synthesize": False},
+            )
+            analysis = created.json()
+            assert "synthesis" not in analysis
+
+            # Apaga arquivos do repositório para provar que resynthesize não relê o código.
+            for file in (repo / "app").glob("*.py"):
+                file.unlink()
+            resynth_calls: list[dict] = []
+
+            def synth_only(**kwargs) -> str:
+                resynth_calls.append(kwargs)
+                return fake_synthesis_report()
+
+            chat.side_effect = synth_only
+            updated = await c.post(f"/project-analyses/{analysis['id']}/synthesis")
+            missing = await c.post("/project-analyses/PA-naoexiste/synthesis")
+            report = await c.get(f"/project-analyses/{analysis['id']}/report")
+
+    assert updated.status_code == 200, updated.text
+    assert missing.status_code == 404
+    body = updated.json()
+    assert len(resynth_calls) == 1
+    assert body["status"] == "completed"
+    assert body["synthesis_status"] == "completed"
+    assert body["findings"] == analysis["findings"]
+    assert body["synthesis"]["mode"] == "single"
+    assert body["synthesis"]["citation_check"]["citations_valid"] is True
+    assert body["synthesis"]["citation_check"]["warnings"] == []
+    assert "# Apêndice — Constatações detalhadas" in report.text
+    rendered = render_report(body)
+    assert rendered.index("## Visão geral do projeto") < rendered.index("# Apêndice — Constatações detalhadas")

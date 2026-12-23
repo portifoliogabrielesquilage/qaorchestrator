@@ -37,6 +37,8 @@ class ProjectAnalysisCreate(BaseModel):
     # Cada pedaço é uma chamada ao modelo (~30 s a 2 min no 4B em CPU).
     max_chunks: int = Field(default=12, ge=1, le=300)
     synthesize: bool = Field(default=True)
+    # Regras sobre os testes existentes + cruzamento com o código; sem modelo, segundos.
+    audit_tests: bool = Field(default=True)
 
 
 class ProjectAnalysisSynthesisRequest(BaseModel):
@@ -54,6 +56,7 @@ async def create_project_analysis(body: ProjectAnalysisCreate) -> dict[str, Any]
             max_chunks=body.max_chunks,
             request_id=current_request_id(),
             synthesize=body.synthesize,
+            audit_tests=body.audit_tests,
         )
     except RepositoryAccessError as error:
         metrics.finish(started_at, success=False)

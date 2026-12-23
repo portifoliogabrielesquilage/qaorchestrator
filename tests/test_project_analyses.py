@@ -222,7 +222,9 @@ async def test_api_end_to_end_with_verified_and_unverified_findings(repo: Path) 
         ):
             check.return_value = True
             chat.side_effect = fake_model
-            created = await c.post("/project-analyses", json={"repository_path": str(repo), "requested_by": "ana"})
+            created = await c.post(
+                "/project-analyses", json={"repository_path": str(repo), "requested_by": "ana", "audit_tests": False}
+            )
         body = created.json()
         fetched = await c.get(f"/project-analyses/{body['id']}")
         listed = await c.get("/project-analyses")
@@ -452,7 +454,9 @@ async def test_synthesis_failure_keeps_chunk_reading_and_marks_partial(repo: Pat
         ):
             check.return_value = True
             chat.side_effect = fail_only_synthesis
-            created = await c.post("/project-analyses", json={"repository_path": str(repo), "requested_by": "ana"})
+            created = await c.post(
+                "/project-analyses", json={"repository_path": str(repo), "requested_by": "ana", "audit_tests": False}
+            )
 
     body = created.json()
     assert created.status_code == 201
@@ -475,7 +479,7 @@ async def test_resynthesize_saved_analysis_without_rereading_files(repo: Path) -
             chat.side_effect = fake_model
             created = await c.post(
                 "/project-analyses",
-                json={"repository_path": str(repo), "requested_by": "ana", "synthesize": False},
+                json={"repository_path": str(repo), "requested_by": "ana", "synthesize": False, "audit_tests": False},
             )
             analysis = created.json()
             assert "synthesis" not in analysis
@@ -610,7 +614,7 @@ async def test_structured_synthesis_cites_each_sentence_and_merges_repeated_risk
     assert "- Recomendado, não executado: Parametrizar as consultas [F-002]." in report
     assert "- Recomendado, não executado: Exportar em formato .parquet sem citação." in report
     assert "Nenhum arquivo de teste foi lido nesta análise (1 no inventário)" in report
-    assert "## Limites desta análise" in report and "Arquivos de teste lidos: 0 de 1" in report
+    assert "## Limites desta análise" in report and "Arquivos de teste lidos pelo modelo: 0 de 1" in report
     check = synthesis["citation_check"]
     assert check["citations_valid"] is True
     assert check["uncited_sentences"] == {}
@@ -639,3 +643,102 @@ async def test_structured_synthesis_survives_an_invalid_part_and_skips_model_wit
     assert chat.await_count == 0
     assert result["mode"] == "structured_empty" and result["calls"] == 0
     assert result["citation_check"]["citations_valid"] is True
+
+
+AUDITED_TESTS = """
+import time
+import pytest
+import respx
+
+
+def test_sem_verificacao(client):
+    client.get("/itens/1")
+
+
+def test_fraco(client):
+    resposta = client.get("/itens/1")
+    assert resposta
+
+
+def test_engole(client):
+    try:
+        client.get("/itens/1")
+    except Exception:
+        pass
+    assert client
+
+
+@pytest.mark.skip(reason="instável")
+def test_pulado(client):
+    time.sleep(1)
+    assert client.get("/itens/1").status_code == 200
+
+
+def test_rota_antiga(client, mock_service):
+    resposta = client.delete("/itens-antigos/1")
+    assert resposta.status_code == 204
+    mock_service.assert_called_once()
+
+
+@respx.mock
+def test_servico_externo():
+    respx.get("https://api.externa.gov.br/dados/1")
+    assert check_dados() == 1
+
+
+class TestCriacao:
+    def test_cria(self, client):
+        resposta = client.post("/itens/", json={"nome": "x"})
+        self.assertEqual(resposta.status_code, 201)
+"""
+
+
+@pytest.mark.asyncio
+async def test_suite_audit_applies_rules_crosses_units_and_feeds_findings(repo: Path) -> None:
+    from app.project_analysis.suite_audit import audit_test_suite
+
+    (repo / "tests" / "test_routes.py").write_text(AUDITED_TESTS, encoding="utf-8")
+    (repo / "tests" / "test_script.py").write_text("print('rodar à mão')\n", encoding="utf-8")
+    (repo / "app" / "util.py").write_text("def formatar(valor):\n    return str(valor)\n", encoding="utf-8")
+
+    audit = audit_test_suite(repository_inspector, str(repo))
+    rules = {(i.rule, i.test) for i in audit.issues}
+    assert ("no-assertion", "test_sem_verificacao") in rules
+    assert ("weak-assertion", "test_fraco") in rules
+    assert ("swallowed-exception", "test_engole") in rules
+    assert ("skipped", "test_pulado") in rules and ("sleep", "test_pulado") in rules
+    assert ("unknown-route", "test_rota_antiga") in rules
+    # Verificações de unittest/mocks/helpers contam; URL absoluta é serviço externo, não rota do projeto.
+    assert not {r for r, t in rules if t in {"test_rota_antiga", "test_servico_externo", "TestCriacao.test_cria"}} - {"unknown-route"}
+    assert ("unknown-route", "test_servico_externo") not in rules
+    assert audit.test_functions == 7 and audit.files_without_tests == ["tests/test_script.py"]
+    called = {u["route"] for u in audit.routes_called}
+    assert called == {"GET /itens/{item_id}", "POST /itens/"}
+    assert [u["symbol"] for u in audit.units_uncovered] == ["formatar"]
+
+    async with client() as c:
+        with (
+            patch("app.core.llm.llm_provider.health_check", new_callable=AsyncMock) as check,
+            patch("app.core.llm.llm_provider.chat", new_callable=AsyncMock) as chat,
+        ):
+            check.return_value = True
+            chat.side_effect = fake_model
+            created = await c.post("/project-analyses", json={"repository_path": str(repo), "requested_by": "ana"})
+        body = created.json()
+        report = (await c.get(f"/project-analyses/{body['id']}/report")).text
+
+    assert created.status_code == 201, created.text
+    rule_findings = [f for f in body["findings"] if f.get("source") == "regra"]
+    assert body["summary"]["from_rules"] == len(rule_findings) > 0
+    assert all(f["verified"] and f["evidence"] and f["chunk"] is None for f in rule_findings)
+    statements = " ".join(f["statement"] for f in rule_findings)
+    assert "sem nenhuma verificação" in statements and "formatar" in statements
+    assert "test_script.py" in statements
+    assert body["test_audit"]["summary"]["test_functions"] == 7
+    assert "## Auditoria da suíte de testes (regras, sem modelo)" in report
+    assert "- formatar — `app/util.py:1`" in report
+    synthesis_prompts = [
+        call.kwargs["user_prompt"] for call in chat.await_args_list
+        if "findings" not in call.kwargs["response_schema"]["properties"]
+    ]
+    assert synthesis_prompts and "Auditoria da suíte de testes (regras, sem modelo): 7 testes" in synthesis_prompts[0]

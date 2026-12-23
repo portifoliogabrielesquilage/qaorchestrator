@@ -18,6 +18,12 @@ from app.project_analysis.chunking import (
     build_chunks,
     read_project_files,
 )
+from app.project_analysis.suite_audit import (
+    RULE_LABELS,
+    audit_findings,
+    audit_overview,
+    audit_test_suite,
+)
 from app.project_analysis.synthesis import (
     DEFAULT_SYNTHESIS_LIMITS,
     SynthesisLimits,
@@ -164,6 +170,46 @@ def _render_synthesis_section(synthesis: dict[str, Any]) -> list[str]:
     return lines
 
 
+MAX_REPORT_UNCOVERED = 60
+
+
+def _render_test_audit(test_audit: dict[str, Any] | None) -> list[str]:
+    if not test_audit:
+        return []
+    summary = test_audit["summary"]
+    lines = [
+        "",
+        "## Auditoria da suíte de testes (regras, sem modelo)",
+        "",
+        test_audit["overview"] + ".",
+    ]
+    if summary["issues_by_rule"]:
+        lines += ["", "| Problema | Testes |", "|---|---|"]
+        lines += [f"| {RULE_LABELS.get(rule, rule)} | {count} |" for rule, count in summary["issues_by_rule"].items()]
+        lines += ["", "Testes com problema:", ""]
+        lines += [
+            f"- `{i['file']}:{i['line']}` {i['test']}: {i['message']}" for i in test_audit["issues"][:MAX_REPORT_UNCOVERED]
+        ]
+    if test_audit["files_without_tests"]:
+        lines += ["", "Arquivos com nome de teste sem nenhum teste: "
+                  + ", ".join(f"`{f}`" for f in test_audit["files_without_tests"])]
+    uncovered = test_audit["units_uncovered"]
+    if uncovered:
+        routes = [u for u in uncovered if u["route"]]
+        others = [u for u in uncovered if not u["route"]]
+        ordered = routes + others
+        lines += ["", f"Sem nenhuma referência nos testes ({len(routes)} rota(s), {len(others)} função(ões)/método(s)):", ""]
+        lines += [f"- {u['route'] or u['symbol']} — `{u['file']}:{u['line']}`" for u in ordered[:MAX_REPORT_UNCOVERED]]
+        if len(ordered) > MAX_REPORT_UNCOVERED:
+            lines.append(f"- … e mais {len(ordered) - MAX_REPORT_UNCOVERED} (lista completa em `test_audit.units_uncovered`).")
+    lines += [
+        "",
+        "> \"Chamada por teste\" = algum teste faz a requisição à rota; \"mencionada\" = o nome aparece num "
+        "arquivo de teste (não prova que é verificada); referência não é cobertura de linhas.",
+    ]
+    return lines
+
+
 def render_report(analysis: dict[str, Any]) -> str:
     coverage = analysis["coverage"]
     counts = analysis["summary"]
@@ -213,12 +259,17 @@ def render_report(analysis: dict[str, Any]) -> str:
         f"Linguagens: {', '.join(inventory['languages']) or 'nenhuma'} · frameworks por nome de arquivo: "
         f"{', '.join(inventory['frameworks']) or 'nenhum'} · lista de arquivos: {inventory['file_listing']}",
     ]
+    lines += _render_test_audit(analysis.get("test_audit"))
     verified = [f for f in analysis["findings"] if f["verified"]]
     for kind in KINDS:
         items = [f for f in verified if f["kind"] == kind]
         if items:
             lines += ["", f"## {KIND_LABELS[kind]}", ""]
-            lines += [f"- {f['statement']} — `{f['file']}:{f['line']}` ({f['id']})" for f in items]
+            lines += [
+                f"- {f['statement']} — `{f['file']}:{f['line']}` ({f['id']}"
+                + ("; regra" if f.get("source") == "regra" else "") + ")"
+                for f in items
+            ]
     unverified = [f for f in analysis["findings"] if not f["verified"]]
     if unverified:
         lines += ["", "## Não verificadas (o trecho citado não confere; confira antes de usar)", ""]
@@ -261,6 +312,7 @@ class ProjectAnalysisService:
         max_chunks: int,
         request_id: str | None,
         synthesize: bool = True,
+        audit_tests: bool = True,
     ) -> dict[str, Any]:
         started = perf_counter()
         root = self.inspector.validate_path(repository_path)
@@ -319,6 +371,18 @@ class ProjectAnalysisService:
                     "chunk": chunk.index,
                 })
 
+        test_audit: dict[str, Any] | None = None
+        if audit_tests:
+            # Sem modelo e em segundos: regras sobre os testes existentes e cruzamento com o código.
+            try:
+                suite = audit_test_suite(self.inspector, str(root), paths)
+            except (ValueError, OSError) as error:
+                warnings.append(f"Auditoria da suíte de testes não executada: {str(error)[:200]}")
+            else:
+                test_audit = {**suite.as_dict(), "overview": audit_overview(suite)}
+                for item in audit_findings(suite, root):
+                    findings.append({"id": f"F-{len(findings) + 1:03d}", **item, "chunk": None})
+
         files_by_category: dict[str, list[str]] = {}
         for project_file in files:
             files_by_category.setdefault(project_file.category, []).append(project_file.path)
@@ -343,6 +407,7 @@ class ProjectAnalysisService:
                 "max_chunks": max_chunks,
                 "max_chunk_chars": self.limits.max_chunk_chars,
                 "synthesize": synthesize,
+                "audit_tests": audit_tests,
                 "max_synthesis_input_chars": self.synthesis_limits.max_input_chars,
             },
             "inventory": {
@@ -359,7 +424,9 @@ class ProjectAnalysisService:
                 "unverified": len(findings) - verified_count,
                 "verified_ratio": round(verified_count / len(findings), 3) if findings else 0.0,
                 "by_kind": dict(Counter(f["kind"] for f in findings if f["verified"])),
+                "from_rules": sum(1 for f in findings if f.get("source") == "regra"),
             },
+            **({"test_audit": test_audit} if test_audit is not None else {}),
             "findings": findings,
             "chunk_summaries": summaries,
             "chunk_errors": errors,

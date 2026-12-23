@@ -79,6 +79,11 @@ def build_metadata_block(analysis: dict[str, Any], limits: SynthesisLimits) -> s
             f"{(coverage.get('by_category') or {}).get('testes', {}).get('analisados', 0)} "
             f"(de {inventory.get('test_files', 0)} no inventário)"
         ),
+        *(
+            [f"Auditoria da suíte de testes (regras, sem modelo): {analysis['test_audit']['overview']}"]
+            if analysis.get("test_audit")
+            else []
+        ),
         "",
         "## Cobertura da leitura",
         (

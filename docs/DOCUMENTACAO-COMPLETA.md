@@ -64,14 +64,14 @@ Construir um ecossistema local de agentes especializados em **Quality Assurance 
 | `BugInvestigator` (localização, trechos, `git log`, citações) | `BI-…` | Implementado e validado |
 | `SecurityTester` (regras AST, triagem, casos fixos, `qg-2`) | `SS-…`, `SF-…` | Implementado e validado |
 | `QAReviewer` (revisão de `AP-`, `TD-`, `BI-`, `SS-`, provas) | `RV-…` | Implementado e validado |
-| `ProjectAnalyst` (análise do projeto ou de um escopo, com prova conferida e síntese final) | `PA-…`, `F-…` | Incrementos 1 e 2 implementados e validados; incremento 3 planejado |
+| `ProjectAnalyst` (análise do projeto ou de um escopo, com prova conferida e síntese final) | `PA-…`, `F-…` | Incrementos 1, 2 e 3 implementados e validados (23/12/2026) |
 | Persistência SQLite (`data/qa_orchestrator.db`) | 11 tabelas | Implementado |
-| Suíte automatizada (independente do Ollama) | **267 testes** (`testpaths = tests`) | Coletada e validada nas fases |
+| Suíte automatizada (independente do Ollama) | **268 testes** (`testpaths = tests`) | Coletada e validada nas fases |
 
 ### 1.4 Pendências e limitações conhecidas
 
 - **Suporte a múltiplos provedores de modelo** (Anthropic, OpenAI, Gemini além do Ollama) — requisito confirmado em 15/12/2026, ainda não implementado; adiado até a conclusão do escopo com modelo local (decisão de 19/12/2026, ver Seção 4.3).
-- **Auditoria da suíte de testes existente:** registrada como próximo passo ao fim da Fase 8 e ainda não implementada. Hoje o QA Reviewer revisa só os testes gerados (`AP-…`), e `/repositories/analyze` envia ao modelo apenas uma amostra (documentação, configuração e arquivos de teste, em ordem alfabética, até 18 KB, pulando arquivos acima de 4 KB), nunca o código da aplicação. Ideia levantada em 19/12/2026: reaproveitar as regras de `app/review/generated_tests.py` na suíte existente e cruzar testes com as unidades extraídas por AST, sem modelo, deixando ao modelo só a síntese final. Quando fazer ainda está em aberto.
+- **Auditoria da suíte de testes existente:** implementada em 23/12/2026 no Project Analyst (Seção 11.4): só Python, por regras e por referência (nome ou requisição à rota), não por cobertura de linhas; nenhum teste é executado.
 - **Autenticação de usuários:** `requested_by` e `decided_by` são texto livre; ações sensíveis (aprovação de execução e descarte de achado de segurança) são protegidas apenas por `APPROVAL_TOKEN`.
 - **Isolamento por container ou namespace:** execuções da Fase 3 rodam sem container/namespace; testes podem acessar rede e sistema de arquivos (alterações no repositório são detectadas, não impedidas).
 - **Ferramentas opcionais:** `ruff` e `mypy` constam na política da Fase 3, mas não estavam instalados no ambiente validado.
@@ -91,7 +91,7 @@ Construir um ecossistema local de agentes especializados em **Quality Assurance 
 
 **Próximo, em ordem (decidido pelo usuário):**
 1. ~~Project Analyst — incremento 2: síntese final~~ — **concluído em 23/12/2026** (Seção 11.3).
-2. Project Analyst — incremento 3: auditoria da suíte de testes existente (Seção 11.4).
+2. ~~Project Analyst — incremento 3: auditoria da suíte de testes existente~~ — **concluído em 23/12/2026** (Seção 11.4). **Próximo: etapa 3 (item 3 abaixo).**
 3. Adaptação a modelos locais — **etapa 3**: perfis por modelo (pequeno/médio/grande) ajustando `ChunkLimits`, lotes, `num_ctx`, timeout e um fator sobre o limite de saída de cada agente; perfil sugerido por `/api/show` do Ollama (que informa família, tamanho e contexto) e trocável no `.env`. O perfil "pequeno" deve reproduzir exatamente os valores atuais. Ver `PLANO-MULTI-PROVIDER-LLM.md` (passo 5 e Seção 8.1, itens 3, 4 e 6).
 4. Etapa 4: calibração com 2 ou 3 modelos locais, incluindo o Project Analyst no benchmark (a proporção de constatações verificadas é a medida).
 5. Fase 9: orquestração multiagente e jobs em segundo plano. Provedores remotos (Gemini primeiro) só depois de tudo isso.
@@ -571,7 +571,7 @@ Regras em `app/review/reports.py` (nova versão `BI-…` ou `SS-…`; achados de
 ## 11. Agente de Análise do Projeto — Project Analyst (`Em construção`)
 
 - **Objetivo:** o modelo lê o projeto (ou um escopo de pastas e arquivos) e detecta linguagens, frameworks, dependências, configuração, componentes, testes, documentação e riscos; o sistema confere a prova de cada afirmação. Decisões do usuário (19/12/2026): **o modelo faz as detecções** (funciona em qualquer linguagem) e **o sistema confere a prova** (pensando também em quem usa modelos locais mais robustos).
-- **Estado:** incrementos 1 e 2 concluídos e validados (23/12/2026); **incremento 3 é o próximo trabalho** (Seção 11.4).
+- **Estado:** incrementos 1, 2 e 3 concluídos e validados (23/12/2026). Próximo trabalho do roteiro: etapa 3 da adaptação a modelos locais (perfis por modelo), que vai ajustar `ChunkLimits` e `SynthesisLimits` (incluindo `structured`).
 
 ### 11.1 Incremento 1 — leitura, detecção por pedaço e conferência (`Concluído`)
 
@@ -660,11 +660,14 @@ O resultado: dois riscos "Alta" (injeção de SQL agrupando 7 pontos; tokens nos
 - Recomendações rasas: "criptografar os tokens no cabeçalho" em vez de HTTPS e não devolver o token em dois cabeçalhos.
 - A visão geral repete a arquitetura, e algumas frases citam até 8 IDs (corretas, mas pouco específicas).
 
-### 11.4 Incremento 3 — auditoria da suíte de testes existente (`Planejado`)
+### 11.4 Incremento 3 — auditoria da suíte de testes existente (`Concluído`)
 
-- Aplicar as regras determinísticas de `app/review/generated_tests.py` (sem `assert`, verificação fraca, `sleep`, exceção engolida, rota errada, status divergente do declarado) aos testes **já existentes** do projeto analisado, sem modelo.
-- Cruzar testes × unidades extraídas por AST (Fase 5) para listar rotas e funções que nenhum teste chama (ex.: o ramo com usuário e senha de `parse_telethon_proxy` no `eclipsee_backend`, nunca coberto).
-- Entregar o resultado como constatações já verificadas (tipo `teste`/`risco`) para a síntese usar.
+- **Código:** `app/project_analysis/suite_audit.py` (o nome não começa com `test_` para o inventário não classificá-lo como teste). Roda dentro de `POST /project-analyses` (`audit_tests`, padrão `true`), **sem modelo**, em ~3 s no `collector-core-primary` inteiro. Nada é executado.
+- **Regras por teste existente** (funções `test*` e métodos `test*` de classes), reaproveitando `app/review/generated_tests.py`: sem verificação (`no-assertion`), só verificações fracas (`weak-assertion`), `try/except` sem relançar, espera fixa (`sleep`), `AsyncClient` em `with` comum, `app.test_client()` do Flask, status de sucesso divergente do declarado na rota. Regras próprias de suíte existente: rota chamada que não existe no projeto (`unknown-route`, teste desatualizado), teste pulado (`skip`/`skipif`/`xfail`) e arquivo com nome de teste sem nenhum teste. Contam como verificação: `assert`, `pytest.raises`, `self.assert…`, `mock.assert_…` e helpers `check_`/`verify_`/`expect`/`validate_`. Chamada com URL absoluta é serviço externo (ex.: mock com `respx`) e não entra no cruzamento com as rotas.
+- **Cruzamento testes × unidades** (extração por AST da Fase 5, no escopo `paths`; os testes são sempre os do projeto inteiro): **rota chamada por teste** (algum teste faz a requisição, casando método e caminho com o prefixo do router), **só mencionada** (o nome aparece num arquivo de teste, o que não prova verificação) e **sem nenhuma referência**.
+- **Saída:** `test_audit` no registro (resumo, problemas por teste, listas completas) e constatações já verificadas, com `source: "regra"`, a prova sendo a própria linha do arquivo. Elas são agregadas por regra e arquivo, os scripts sem teste juntos e "sem referência" limitado aos 10 arquivos mais relevantes (rotas primeiro), para não afogar a síntese. A entrada da síntese e "Limites desta análise" recebem a linha-resumo da auditoria; o relatório ganha a seção "Auditoria da suíte de testes (regras, sem modelo)".
+- **Validação real (`collector-core-primary`):** só as regras, no projeto inteiro: 92 testes em 25 arquivos; 5 arquivos `test_*.py` na raiz sem nenhum teste (scripts soltos); 3 testes só com verificações fracas (`assert mock.called`, `assert isinstance(limit, int)`, conferidos no código); 86 de 100 rotas sem nenhuma referência nos testes (só as 5 do SICONFI são chamadas). O primeiro rascunho acusava como rota inexistente um teste que simula a API externa do Portal da Transparência, o que motivou a regra da URL absoluta. Análise completa `PA-43750bcd915c` (escopo de 4 arquivos, 19,8 min): 40 constatações, 87,5% verificadas, 4 da auditoria; síntese com 0 avisos, e a seção "Testes" passou de "nenhum teste lido" a 4 itens corretos (verificações fracas, scripts sem teste, `POST /login` e `GET /me` sem teste). Primeira vez que o 4B usou "a confirmar". Variação entre rodadas: desta vez a leitura não registrou o token nos cabeçalhos do `auth.py`, que as duas rodadas anteriores tinham registrado (assunto para a calibração da etapa 4).
+- **Limites:** só Python; referência não é cobertura de linhas; testes que chamam a rota por um helper com caminho montado de outra forma podem não ser reconhecidos como chamada.
 
 ### 11.5 Ajustes menores observados (não bloqueiam)
 
@@ -732,7 +735,7 @@ pytest -q                           # suíte offline (257 testes)
 | Investigação | `POST /bug-investigations`, `GET /bug-investigations`, `GET /bug-investigations/{id}`, `GET /bug-investigations/{id}/report` | `422` sem campo de relato; `BI-…` |
 | Segurança | `POST /security-scans`, `GET /security-scans`, `GET /security-scans/{id}`, `GET /security-scans/{id}/report`, `POST /security-scans/{id}/findings/{fid}/dismiss` | `triage`, `max_triage`, `generate_cases`; `dismiss` exige token |
 | Revisão | `POST /reviews`, `GET /reviews`, `GET /reviews/{id}`, `GET /reviews/{id}/report`, `GET /reviews/{id}/diff` | `target_id` (`AP-`/`TD-`/`BI-`/`SS-`), `use_model`, `suggest_fixes` |
-| Análise do projeto | `POST /project-analyses`, `POST /project-analyses/{id}/synthesis`, `GET /project-analyses`, `GET /project-analyses/{id}`, `GET /project-analyses/{id}/report` | `paths` (escopo relativo à raiz; vazio = projeto inteiro), `max_chunks` (1–300, padrão 12), `synthesize` (padrão `true`) |
+| Análise do projeto | `POST /project-analyses`, `POST /project-analyses/{id}/synthesis`, `GET /project-analyses`, `GET /project-analyses/{id}`, `GET /project-analyses/{id}/report` | `paths` (escopo relativo à raiz; vazio = projeto inteiro), `max_chunks` (1–300, padrão 12), `synthesize` (padrão `true`), `audit_tests` (padrão `true`) |
 
 ### 12.4 Exemplos rápidos de uso (`curl`)
 
@@ -801,7 +804,8 @@ curl -X POST http://127.0.0.1:8002/reviews -H "Content-Type: application/json" \
 | 21 | `64402be` | `2026-12-19` | Lucas | **Documentação**: passagem de trabalho (Seção 1.5) e especificação do incremento 2. | `main` |
 | 22 | `5001155` | `2026-12-21` | Lucas | **Project Analyst, incremento 2 (síntese final)**: `synthesis.py` (entrada compacta, dois níveis, `SynthesisLimits`), conferência de citações `F-…`, nomes sem base, `synthesize` e `POST /project-analyses/{id}/synthesis`. *(263 testes)* | `main` |
 | 23 | `533ad50` | `2026-12-23` | Lucas | **Síntese: rastreabilidade**: prompt pede citação frase a frase e "Testes" só com constatações de teste; a entrada informa quantos arquivos de teste foram lidos; novos avisos `uncited_sentences` e `tests_citing_other_kinds` (não invalidam). Validado em `PA-87fb5c92a936`: "Testes" corrigida, mas o 4B segue juntando citações no fim do parágrafo (motiva a síntese estruturada). *(265 testes)* | `main` |
-| 24 | _este commit_ | `2026-12-23` | Lucas | **Síntese estruturada (padrão)**: itens com frase e citações restritas aos IDs verificados por JSON Schema; o sistema monta o texto e escreve "Limites" e as seções sem constatações; riscos ordenados e repetidos descartados; `SynthesisLimits.structured` alterna com o texto livre. Validado em `PA-87fb5c92a936`: 0 avisos, 0 frases sem citação, 5,7 min. Incremento 2 concluído. *(267 testes)* | `main` |
+| 24 | `44518b2` | `2026-12-23` | Lucas | **Síntese estruturada (padrão)**: itens com frase e citações restritas aos IDs verificados por JSON Schema; o sistema monta o texto e escreve "Limites" e as seções sem constatações; riscos ordenados e repetidos descartados; `SynthesisLimits.structured` alterna com o texto livre. Validado em `PA-87fb5c92a936`: 0 avisos, 0 frases sem citação, 5,7 min. Incremento 2 concluído. *(267 testes)* | `main` |
+| 25 | _este commit_ | `2026-12-23` | Lucas | **Project Analyst, incremento 3 — auditoria da suíte de testes existente**: `suite_audit.py` (regras do QA Reviewer em testes existentes, rota inexistente, testes pulados, arquivos sem teste; cruzamento testes × unidades), constatações `source: "regra"`, `audit_tests` no `POST /project-analyses`, seção no relatório e na síntese. Validado em `PA-43750bcd915c`. *(268 testes)* | `main` |
 
 ### 13.2 Marcos cronológicos pré-commit inicial (conforme `docs/08-changelog.md`)
 

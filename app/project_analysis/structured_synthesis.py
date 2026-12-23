@@ -102,8 +102,11 @@ def limits_text(analysis: dict[str, Any]) -> str:
         f"{coverage.get('files_analyzable', 0)} analisáveis ({coverage.get('files_in_scope', 0)} no escopo).",
         f"- Constatações verificadas usadas: {summary.get('verified', 0)}; não verificadas "
         f"(fora desta síntese, conferir à mão): {summary.get('unverified', 0)}.",
-        f"- Arquivos de teste lidos: {tests_read} de {inventory.get('test_files', 0)} no inventário.",
+        f"- Arquivos de teste lidos pelo modelo: {tests_read} de {inventory.get('test_files', 0)} no inventário.",
     ]
+    if analysis.get("test_audit"):
+        lines.append(f"- Auditoria da suíte de testes (regras, sem modelo): {analysis['test_audit']['overview']}.")
+        lines.append("- Referência a uma unidade num teste não é cobertura de linhas; nenhum teste foi executado.")
     not_analyzed = coverage.get("files_not_analyzed") or []
     if not_analyzed:
         rest = len(not_analyzed) - 10
@@ -118,6 +121,8 @@ def limits_text(analysis: dict[str, Any]) -> str:
 
 
 def empty_part_text(part: str, analysis: dict[str, Any]) -> str:
+    if part == "testes" and analysis.get("test_audit"):
+        return f"A auditoria por regras não apontou problemas: {analysis['test_audit']['overview']}."
     if part == "testes":
         coverage = analysis.get("coverage") or {}
         tests_read = (coverage.get("by_category") or {}).get("testes", {}).get("analisados", 0)

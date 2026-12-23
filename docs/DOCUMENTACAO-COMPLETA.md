@@ -66,7 +66,7 @@ Construir um ecossistema local de agentes especializados em **Quality Assurance 
 | `QAReviewer` (revisão de `AP-`, `TD-`, `BI-`, `SS-`, provas) | `RV-…` | Implementado e validado |
 | `ProjectAnalyst` (análise do projeto ou de um escopo, com prova conferida e síntese final) | `PA-…`, `F-…` | Incremento 1 validado; incremento 2 implementado (em validação real) |
 | Persistência SQLite (`data/qa_orchestrator.db`) | 11 tabelas | Implementado |
-| Suíte automatizada (independente do Ollama) | **263 testes** (`testpaths = tests`) | Coletada e validada nas fases |
+| Suíte automatizada (independente do Ollama) | **265 testes** (`testpaths = tests`) | Coletada e validada nas fases |
 
 ### 1.4 Pendências e limitações conhecidas
 
@@ -773,6 +773,9 @@ curl -X POST http://127.0.0.1:8002/reviews -H "Content-Type: application/json" \
 | 18 | `e4dd4e0` | `2026-12-19` | Lucas | **Documentação**: histórico dos ajustes pós-etapa 2. Branch `adaptacao-etapa-2` incorporado à `main` (fast-forward). | `main` |
 | 19 | `96eccf5` | `2026-12-19` | Lucas | **Inventário respeita `.gitignore` e ignora repositórios aninhados** (`git ls-files`, `file_listing`). *(247 testes)* | `main` |
 | 20 | `772c755` | `2026-12-19` | Lucas | **Project Analyst, incremento 1**: `/project-analyses`, pedaços, detecção tipada, conferência da prova, cobertura e relatório; validado em `PA-e9e888ba4009` e `PA-87fb5c92a936`. *(258 testes)* | `main` |
+| 21 | `64402be` | `2026-12-19` | Lucas | **Documentação**: passagem de trabalho (Seção 1.5) e especificação do incremento 2. | `main` |
+| 22 | `5001155` | `2026-12-21` | Lucas | **Project Analyst, incremento 2 (síntese final)**: `synthesis.py` (entrada compacta, dois níveis, `SynthesisLimits`), conferência de citações `F-…`, nomes sem base, `synthesize` e `POST /project-analyses/{id}/synthesis`. *(263 testes)* | `main` |
+| 23 | _este commit_ | `2026-12-23` | Lucas | **Síntese: rastreabilidade**: prompt pede citação frase a frase e "Testes" só com constatações de teste; a entrada informa quantos arquivos de teste foram lidos; novos avisos `uncited_sentences` e `tests_citing_other_kinds` (não invalidam). Validado em `PA-87fb5c92a936`: "Testes" corrigida, mas o 4B segue juntando citações no fim do parágrafo (motiva a síntese estruturada). *(265 testes)* | `main` |
 
 ### 13.2 Marcos cronológicos pré-commit inicial (conforme `docs/08-changelog.md`)
 

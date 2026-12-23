@@ -13,6 +13,9 @@ from typing import Any
 from app.agents.project_analyst import SYNTHESIS_GROUPS, SYNTHESIS_SECTIONS, project_analyst
 from app.core.llm import describe_llm, get_llm_provider
 
+SENTENCE_SPLIT = re.compile(r"(?<=[.!?])\s+|\n+")
+MIN_SENTENCE_CHARS = 30
+TEST_KINDS = {"teste"}
 REQUIRED_CITATION_SECTIONS = (
     "Linguagens, frameworks e dependências",
     "Arquitetura e componentes",
@@ -66,6 +69,11 @@ def build_metadata_block(analysis: dict[str, Any], limits: SynthesisLimits) -> s
             f"arquivos no inventário: {inventory.get('files', 0)} · "
             f"arquivos de teste: {inventory.get('test_files', 0)} · "
             f"listagem: {inventory.get('file_listing', 'desconhecida')}"
+        ),
+        (
+            f"Arquivos de teste lidos nesta análise: "
+            f"{(coverage.get('by_category') or {}).get('testes', {}).get('analisados', 0)} "
+            f"(de {inventory.get('test_files', 0)} no inventário)"
         ),
         "",
         "## Cobertura da leitura",
@@ -234,6 +242,17 @@ def find_unsupported_names(
     return unsupported
 
 
+def find_uncited_sentences(sections: dict[str, str]) -> dict[str, list[str]]:
+    """Frases sem nenhuma citação [F-…] nas seções que exigem rastreabilidade."""
+    uncited: dict[str, list[str]] = {}
+    for title in REQUIRED_CITATION_SECTIONS:
+        for raw in SENTENCE_SPLIT.split(sections.get(title, "")):
+            sentence = raw.strip().lstrip("-*• ").strip()
+            if len(sentence) >= MIN_SENTENCE_CHARS and not FINDING_CITATION.search(sentence):
+                uncited.setdefault(title, []).append(sentence)
+    return uncited
+
+
 def check_synthesis_citations(report: str, analysis: dict[str, Any]) -> dict[str, Any]:
     """Confere citações [F-...], seções obrigatórias e nomes sem base na síntese."""
     all_by_id = {f["id"]: f for f in analysis.get("findings") or [] if "id" in f}
@@ -253,6 +272,12 @@ def check_synthesis_citations(report: str, analysis: dict[str, Any]) -> dict[str
         if not any(cid in verified_by_id for cid in FINDING_CITATION.findall(sections.get(title, "")))
     ]
     unsupported_names = find_unsupported_names(sections, verified_by_id, analysis.get("inventory") or {})
+    uncited_sentences = find_uncited_sentences(sections)
+    tests_citing_other_kinds = [
+        cid
+        for cid in dict.fromkeys(FINDING_CITATION.findall(sections.get("Testes", "")))
+        if cid in verified_by_id and verified_by_id[cid].get("kind") not in TEST_KINDS
+    ]
 
     warnings: list[str] = []
     if unverified_citations:
@@ -263,6 +288,12 @@ def check_synthesis_citations(report: str, analysis: dict[str, Any]) -> dict[str
         warnings.append(f"Seção '{title}' sem nenhuma citação [F-…] válida.")
     if missing_sections:
         warnings.append("Seções ausentes na síntese: " + ", ".join(missing_sections))
+    for title, items in uncited_sentences.items():
+        warnings.append(f"Seção '{title}': {len(items)} frase(s) sem citação [F-…].")
+    if tests_citing_other_kinds:
+        warnings.append(
+            "Seção 'Testes' cita constatações que não são de teste: " + ", ".join(tests_citing_other_kinds)
+        )
     if unsupported_names:
         names = ", ".join(dict.fromkeys(item["name"] for item in unsupported_names[:8]))
         warnings.append(f"Nomes sem base nas constatações citadas: {names}")
@@ -287,6 +318,9 @@ def check_synthesis_citations(report: str, analysis: dict[str, Any]) -> dict[str
         "missing_sections": missing_sections,
         "sections_without_citations": sections_without_citations,
         "unsupported_names": unsupported_names,
+        # Avisos de rastreabilidade: não invalidam a síntese, mas apontam o que conferir.
+        "uncited_sentences": uncited_sentences,
+        "tests_citing_other_kinds": tests_citing_other_kinds,
         "warnings": warnings,
     }
 

@@ -487,3 +487,44 @@ async def test_resynthesize_saved_analysis_without_rereading_files(repo: Path) -
     assert "# Apêndice — Constatações detalhadas" in report.text
     rendered = render_report(body)
     assert rendered.index("## Visão geral do projeto") < rendered.index("# Apêndice — Constatações detalhadas")
+
+
+def test_synthesis_flags_lumped_citations_and_tests_section_built_from_other_kinds() -> None:
+    analysis = sample_analysis_for_synthesis()
+    report = "\n".join([
+        "## Visão geral do projeto",
+        "Projeto com rotas de itens [F-001].",
+        "## Linguagens, frameworks e dependências",
+        "Projeto em Python com rotas de itens bem definidas [F-001].",
+        "## Arquitetura e componentes",
+        "A rota de itens devolve um item pelo identificador informado. "
+        "As consultas montam SQL a partir dos parâmetros recebidos [F-001, F-002].",
+        "## Testes",
+        "Os testes cobrem a rota de itens [F-001].",
+        "## Documentação",
+        "Sem detalhes.",
+        "## Riscos priorizados",
+        "- **Alta**: SQL com f-string [F-002].",
+        "## Recomendações",
+        "- Parametrizar SQL [F-002] (recomendado, não executado).",
+        "## Limites desta análise",
+        "1 não verificada.",
+    ])
+
+    check = check_synthesis_citations(report, analysis)
+
+    assert check["uncited_sentences"] == {
+        "Arquitetura e componentes": ["A rota de itens devolve um item pelo identificador informado."]
+    }
+    assert check["tests_citing_other_kinds"] == ["F-001"]
+    assert any("frase(s) sem citação" in w for w in check["warnings"])
+    assert any("não são de teste" in w for w in check["warnings"])
+    # Avisos de rastreabilidade orientam a conferência, não invalidam a síntese.
+    assert check["citations_valid"] is True
+
+
+def test_synthesis_input_says_how_many_test_files_were_read() -> None:
+    from app.project_analysis.synthesis import DEFAULT_SYNTHESIS_LIMITS, build_metadata_block
+
+    block = build_metadata_block(sample_analysis_for_synthesis(), DEFAULT_SYNTHESIS_LIMITS)
+    assert "Arquivos de teste lidos nesta análise: 0 (de 1 no inventário)" in block

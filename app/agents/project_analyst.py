@@ -118,8 +118,9 @@ com a lista recebida.
 Regras obrigatórias:
 - Escreva em português brasileiro, de forma direta e curta, sem descrever seu
   raciocínio.
-- Mantenha a citação [F-012] em cada afirmação (agrupe IDs como [F-003, F-007]
-  quando várias constatações tratarem do mesmo ponto).
+- Responda em itens curtos ("- frase [F-012]"), um ponto por item, cada item
+  com sua própria citação (agrupe IDs como [F-003, F-007] só quando várias
+  constatações tratarem do mesmo ponto).
 - Use SOMENTE os IDs F-... presentes na entrada. Não invente fatos, arquivos,
   rotas, bibliotecas nem novos IDs.
 - Se um risco depender de contexto que não está nas constatações (ex.: tipo de
@@ -136,10 +137,14 @@ código novo e não acrescenta fatos.
 
 Regras obrigatórias:
 - Escreva em português brasileiro, sem descrever seu raciocínio.
-- Toda afirmação factual cita pelo menos um ID no formato [F-012] (ou
-  [F-003, F-007] quando agrupado). Use SOMENTE os IDs presentes na entrada.
+- Toda frase factual termina com sua própria citação no formato [F-012] (ou
+  [F-003, F-007] quando agrupado). Cite frase a frase, nunca uma lista de IDs
+  no fim do parágrafo. Use SOMENTE os IDs presentes na entrada.
 - Nunca cite arquivo, rota ou biblioteca que não apareça nas constatações
   citadas (ou no inventário determinístico).
+- Em "Testes", use só constatações do tipo [teste]. Se não houver nenhuma,
+  diga que nenhum arquivo de teste foi lido nesta análise, informe quantos
+  arquivos de teste existem no inventário e não conclua nada sobre a cobertura.
 - Em "Riscos priorizados": classifique cada risco como alta, média ou baixa, com
   justificativa curta. Agrupe riscos repetidos numa única entrada citando todos
   os F-... relacionados.

@@ -80,7 +80,7 @@ Construir um ecossistema local de agentes especializados em **Quality Assurance 
 - **Linguagens suportadas:** extração AST de unidades (Fase 5), regras de segurança (Fase 7b) e extração de funções (Fase 7/8) cobrem apenas código Python.
 - **Playwright:** cobre apenas endpoints (API de requisições síncrona), não interface com navegador.
 - **Desempenho em CPU:** com `qwen3:4b-instruct`, chamadas levam de ~10 s a vários minutos; revisão humana permanece obrigatória devido a alucinações/falsos alarmes ocasionais do modelo de 4B.
-- **Perfis por modelo calibrados só no 4B:** desde 23/12/2026 os limites escalam por perfil (`LLM_PROFILE`, Seção 12.5). Os fatores dos perfis `medio` e `grande` são estimativas proporcionais ao contexto, ainda não calibradas com um modelo maior (etapa 4).
+- **Perfis por modelo calibrados só no 4B:** desde 23/12/2026 os limites escalam por perfil (`LLM_PROFILE`, Seção 12.5). Os fatores dos perfis `medio` e `grande` são estimativas proporcionais ao contexto, ainda não calibradas com um modelo maior (etapa 4). Essa calibração foi adiada e não bloqueia o uso do 8B.
 
 
 ### 1.5 Estado atual e próximos passos (passagem de trabalho, 19/12/2026)
@@ -92,9 +92,9 @@ Construir um ecossistema local de agentes especializados em **Quality Assurance 
 **Próximo, em ordem (decidido pelo usuário):**
 1. ~~Project Analyst — incremento 2: síntese final~~ — **concluído em 23/12/2026** (Seção 11.3).
 2. ~~Project Analyst — incremento 3: auditoria da suíte de testes existente~~ — **concluído em 23/12/2026** (Seção 11.4). 
-3. ~~Adaptação a modelos locais — etapa 3: perfis por modelo~~ — **concluída em 23/12/2026** (Seção 12.5). **Próximo: etapa 4.**
-4. Etapa 4: calibração com 2 ou 3 modelos locais, incluindo o Project Analyst no benchmark (a proporção de constatações verificadas é a medida).
-5. Fase 9: orquestração multiagente e jobs em segundo plano. Provedores remotos (Gemini primeiro) só depois de tudo isso.
+3. ~~Adaptação a modelos locais — etapa 3: perfis por modelo~~ — **concluída em 23/12/2026** (Seção 12.5).
+4. Etapa 4: calibração com 2 ou 3 modelos locais, incluindo o Project Analyst no benchmark (a proporção de constatações verificadas é a medida) — **adiada, não bloqueia a Fase 9**.
+5. **Próximo:** Fase 9, orquestração multiagente e jobs em segundo plano. O LangGraph será utilizado para o fluxo com estado compartilhado; provedores remotos (Gemini primeiro) ficam para depois.
 
 **Como o usuário trabalha (respeitar):**
 - Responder em português brasileiro. Avançar aos poucos: cada etapa é testada pelo usuário com o modelo real antes do commit; não empurrar a próxima etapa enquanto a atual está em teste.
@@ -196,7 +196,7 @@ Transversal: AuditLog (memória + log JSON + SQLite), Metrics (/metrics), Settin
 
 ### 2.4 Arquitetura futura — Planejado
 
-LangGraph só deve ser adotado na Fase 9, quando existir fluxo multiagente com estado compartilhado e interdependência real entre agentes. A Fase 10 prevê memória semântica (ChromaDB) e integrações (GitHub, CI/CD).
+LangGraph será adotado na Fase 9, quando o sistema passar a ter fluxo multiagente com estado compartilhado e interdependência real entre agentes. A Fase 10 prevê memória semântica (ChromaDB) e integrações (GitHub, CI/CD).
 
 ---
 
@@ -321,9 +321,9 @@ A execução controlada (Fase 3) e o orquestrador com Quality Gate (Fase 4) fora
 | 7 (a) | Bug Investigator | **Concluída** |
 | 7b | Security Tester | **Concluída** |
 | 8 | QA Reviewer (etapas 1, 2 e 3) | **Concluída** |
-| Antes da 9 | Adaptação a modelos locais de portes diferentes: interface `LLMProvider` só com Ollama, perfis por modelo, redação no envio, auditoria de provider/modelo ([plano](PLANO-MULTI-PROVIDER-LLM.md), passos 1, 2 e 5) | Etapas 1 e 2 concluídas; etapa 3 depois do agente de análise do projeto |
+| Antes da 9 | Adaptação a modelos locais de portes diferentes: interface `LLMProvider` só com Ollama, perfis por modelo, redação no envio, auditoria de provider/modelo ([plano](PLANO-MULTI-PROVIDER-LLM.md), passos 1, 2 e 5) | Etapas 1, 2 e 3 concluídas; calibração da etapa 4 adiada |
 | Antes da 9 | **Agente de análise do projeto inteiro** (linguagens, frameworks, dependências, código, documentação e testes, incluindo a auditoria da suíte existente). Ordem (19/12/2026, revista no mesmo dia): **antecipado para antes da etapa 3**, porque o usuário precisa de análise de código já; os tamanhos de leitura ficam num lugar só, com os valores do 4B, para a etapa 3 ajustar depois. A etapa 4 (calibração) passa a incluí-lo no benchmark. O modelo faz as detecções e o sistema confere a prova: cada afirmação cita arquivo e linha, conferidos no arquivo real; o que não se confirma fica marcado como "não verificado" (não é apagado). A proporção confirmada serve de medida de qualidade por modelo | Incremento 1 concluído (`772c755`); próximo: incremento 2 (Seção 11.3) |
-| 9 | Orquestração multiagente com LangGraph | Planejada |
+| 9 | Orquestração multiagente com LangGraph | **Próxima — planejada** |
 | 10 | Memória semântica (ChromaDB) e integrações (GitHub, CI/CD) | Planejada |
 | — | Provedores remotos de modelo (Gemini, Anthropic, OpenAI) | Planejado, depois do escopo local ([plano](PLANO-MULTI-PROVIDER-LLM.md)) |
 
@@ -571,7 +571,7 @@ Regras em `app/review/reports.py` (nova versão `BI-…` ou `SS-…`; achados de
 ## 11. Agente de Análise do Projeto — Project Analyst (`Em construção`)
 
 - **Objetivo:** o modelo lê o projeto (ou um escopo de pastas e arquivos) e detecta linguagens, frameworks, dependências, configuração, componentes, testes, documentação e riscos; o sistema confere a prova de cada afirmação. Decisões do usuário (19/12/2026): **o modelo faz as detecções** (funciona em qualquer linguagem) e **o sistema confere a prova** (pensando também em quem usa modelos locais mais robustos).
-- **Estado:** incrementos 1, 2 e 3 concluídos e validados (23/12/2026). Próximo trabalho do roteiro: etapa 3 da adaptação a modelos locais (perfis por modelo), que vai ajustar `ChunkLimits` e `SynthesisLimits` (incluindo `structured`).
+- **Estado:** incrementos 1, 2 e 3 concluídos e validados (23/12/2026). A etapa 3 da adaptação a modelos locais (perfis por modelo) também foi concluída; a calibração da etapa 4 está adiada. Próximo trabalho: Fase 9.
 
 ### 11.1 Incremento 1 — leitura, detecção por pedaço e conferência (`Concluído`)
 

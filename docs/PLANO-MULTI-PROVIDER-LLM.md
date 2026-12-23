@@ -1,13 +1,13 @@
 # Plano de Arquitetura — Autonomia de IA e Suporte Multi-Provider (`app/core/llm/`)
 
-**Status:** Planejado (rascunho técnico — nada implementado ainda)  
+**Status:** Em andamento — etapas 1, 2 e 3 implementadas; benchmark da etapa 4 adiado
 **Data:** 19/12/2026  
 **Commit de referência:** `2c36173`  
 **Escopo:** tornar o `qa_orchestrator` agnóstico ao provedor de LLM (local ou integrado/nuvem), com um arquivo dedicado por integração, preservando todas as garantias de segurança, determinismo e auditoria do projeto.
 
 > **Ordem decidida (16/12, reafirmada em 19/12/2026):** concluir primeiro todo o escopo do projeto, incluindo a orquestração da Fase 9, com modelo local via Ollama. Os adaptadores remotos (passos 3 e 4 da Seção 11) só começam depois disso, e o **Gemini** é o primeiro deles. Até lá, mudanças nos agentes não devem aumentar o acoplamento ao `ollama_client`.
 >
-> **Antes da Fase 9 (decidido em 19/12/2026):** executar só a parte local deste plano, ou seja, os passos 1, 2 e 5 da Seção 11 (núcleo `LLMProvider` com `OllamaProvider`, desacoplamento dos agentes, redação no envio, auditoria de provider/modelo com migração do SQLite e perfis de capacidade escolhidos por modelo, incluindo `num_ctx`), mais o benchmark local com 2 ou 3 modelos do passo 6.
+> **Antes da Fase 9 (atualização de 23/12/2026):** as etapas locais 1, 2 e 5 foram implementadas, incluindo os perfis por modelo e `num_ctx`. O benchmark local do passo 6 foi adiado; ele não bloqueia o início da Fase 9.
 
 ---
 

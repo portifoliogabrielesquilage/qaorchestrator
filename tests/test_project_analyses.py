@@ -742,3 +742,34 @@ async def test_suite_audit_applies_rules_crosses_units_and_feeds_findings(repo: 
         if "findings" not in call.kwargs["response_schema"]["properties"]
     ]
     assert synthesis_prompts and "Auditoria da suíte de testes (regras, sem modelo): 7 testes" in synthesis_prompts[0]
+
+
+@pytest.mark.asyncio
+async def test_bigger_profile_reads_bigger_chunks_and_allows_more_findings(repo: Path) -> None:
+    from app.core.llm.profiles import PROFILES
+
+    schemas: list[dict] = []
+
+    def recording_model(**kwargs) -> str:
+        schemas.append(kwargs)
+        return fake_model(**kwargs)
+
+    async with client() as c:
+        with (
+            patch("app.core.llm.llm_provider.health_check", new_callable=AsyncMock) as check,
+            patch("app.core.llm.llm_provider.chat", new_callable=AsyncMock) as chat,
+            patch("app.project_analysis.service.current_profile", return_value=PROFILES["medio"]),
+        ):
+            check.return_value = True
+            chat.side_effect = recording_model
+            created = await c.post(
+                "/project-analyses",
+                json={"repository_path": str(repo), "requested_by": "ana", "synthesize": False, "audit_tests": False},
+            )
+
+    body = created.json()
+    assert body["options"]["profile"] == "medio"
+    assert body["options"]["max_chunk_chars"] == 7_000 and body["options"]["max_findings_per_chunk"] == 8
+    chunk_calls = [k for k in schemas if "findings" in (k.get("response_schema") or {}).get("properties", {})]
+    assert chunk_calls and all(k["response_schema"]["properties"]["findings"]["maxItems"] == 8 for k in chunk_calls)
+    assert "até 8 constatações" in chunk_calls[0]["system_prompt"]

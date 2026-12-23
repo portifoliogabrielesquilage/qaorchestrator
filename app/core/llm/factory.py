@@ -4,6 +4,7 @@ from app.core.config import Settings, settings
 from app.core.llm.base import LLMProvider
 from app.core.llm.guard import GuardedProvider
 from app.core.llm.ollama import OllamaProvider
+from app.core.llm.profiles import ModelProfile
 
 SUPPORTED_PROVIDERS = ("ollama",)
 
@@ -30,6 +31,11 @@ llm_provider: GuardedProvider = create_llm_provider(settings)
 
 def get_llm_provider() -> GuardedProvider:
     return llm_provider
+
+
+def current_profile() -> ModelProfile:
+    """Perfil ativo; agentes e serviços escalam seus limites por ele."""
+    return llm_provider.profile
 
 
 def describe_llm() -> dict[str, object]:

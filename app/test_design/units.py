@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any
 
 from app.repositories.inspector import RepositoryInspector
+from app.core.llm import current_profile
 
 HTTP_METHODS = {"get", "post", "put", "patch", "delete"}
 MAX_SNIPPET_BYTES = 1_500
@@ -88,9 +89,10 @@ def _snippet(source: str, node: ast.AST) -> tuple[str, bool, bool]:
     text = RepositoryInspector.redact_secrets(segment)
     redacted = text != segment
     encoded = text.encode("utf-8")
-    truncated = len(encoded) > MAX_SNIPPET_BYTES
+    limit = current_profile().input(MAX_SNIPPET_BYTES)
+    truncated = len(encoded) > limit
     if truncated:
-        text = encoded[:MAX_SNIPPET_BYTES].decode("utf-8", errors="ignore") + "\n# [...trecho truncado...]"
+        text = encoded[:limit].decode("utf-8", errors="ignore") + "\n# [...trecho truncado...]"
     return text, truncated, redacted
 
 

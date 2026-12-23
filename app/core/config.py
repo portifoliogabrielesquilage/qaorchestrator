@@ -12,6 +12,8 @@ class Settings(BaseSettings):
     # simultâneas ao modelo; as excedentes esperam na fila.
     LLM_PROVIDER: str = "ollama"
     LLM_MAX_CONCURRENCY: int = Field(default=1, ge=1)
+    # auto | pequeno | medio | grande (ver app/core/llm/profiles.py)
+    LLM_PROFILE: str = "auto"
 
     OLLAMA_BASE_URL: str = "http://127.0.0.1:11434"
     OLLAMA_MODEL: str = "qwen3:4b-instruct"

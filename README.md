@@ -8,7 +8,7 @@ sustentada por uma evidência rastreável.
 Feito com **FastAPI**, usando modelos locais via **Ollama**. Por padrão é o
 `qwen3:4b-instruct`, que roda em CPU. Nenhum código sai da sua máquina.
 
-> Status: **Fases 1 a 8 concluídas** (incluindo Bug Investigator, Security Tester e QA Reviewer), com 268 testes automatizados passando.
+> Status: **Fases 1 a 8 concluídas** (incluindo Bug Investigator, Security Tester e QA Reviewer), com 277 testes automatizados passando.
 > Projeto em desenvolvimento ativo.
 
 ---

@@ -96,14 +96,14 @@ def synthesis_schema(parts: list[str], citation_ids: list[str]) -> dict[str, Any
     return {"type": "object", "properties": properties, "required": list(parts)}
 
 
-def map_schema(files: list[str]) -> dict[str, Any]:
+def map_schema(files: list[str], max_findings: int = MAX_FINDINGS_PER_CHUNK) -> dict[str, Any]:
     return {
         "type": "object",
         "properties": {
             "summary": {"type": "string"},
             "findings": {
                 "type": "array",
-                "maxItems": MAX_FINDINGS_PER_CHUNK,
+                "maxItems": max_findings,
                 "items": {
                     "type": "object",
                     # A ordem importa: o modelo escreve na ordem do schema. Primeiro a
@@ -124,13 +124,13 @@ def map_schema(files: list[str]) -> dict[str, Any]:
 
 
 class ProjectAnalyst:
-    SYSTEM_PROMPT = f"""
+    SYSTEM_PROMPT_TEMPLATE = """
 Você é um engenheiro sênior de QA analisando um projeto de software, um pedaço
 por vez. Você recebe trechos de arquivos com o número da linha à esquerda.
 
 Para o pedaço recebido:
 - "summary": uma ou duas frases sobre o que esses arquivos fazem no projeto.
-- "findings": até {MAX_FINDINGS_PER_CHUNK} constatações relevantes para quem cuida
+- "findings": até {max_findings} constatações relevantes para quem cuida
   da qualidade do projeto. Prefira as mais importantes; não repita a mesma ideia.
   Cada uma tem um tipo:
   risco (QUALQUER problema ou ponto fraco: falta de validação, injeção de SQL,
@@ -153,13 +153,18 @@ Regras de prova, obrigatórias:
 - Escreva "summary" e "statement" em português brasileiro; cada "statement" com no máximo 25 palavras.
 """.strip()
 
-    async def analyze_chunk(self, *, chunk_text: str, files: list[str]) -> str:
+    def system_prompt(self, max_findings: int = MAX_FINDINGS_PER_CHUNK) -> str:
+        return self.SYSTEM_PROMPT_TEMPLATE.format(max_findings=max_findings)
+
+    async def analyze_chunk(
+        self, *, chunk_text: str, files: list[str], max_findings: int = MAX_FINDINGS_PER_CHUNK
+    ) -> str:
         user_prompt = "Analise o pedaço do projeto abaixo.\n\n" + chunk_text
         return await get_llm_provider().chat(
-            system_prompt=self.SYSTEM_PROMPT,
+            system_prompt=self.system_prompt(max_findings),
             user_prompt=user_prompt,
             max_output_tokens=MAP_MAX_OUTPUT_TOKENS,
-            response_schema=map_schema(files),
+            response_schema=map_schema(files, max_findings),
         )
 
     SYNTHESIS_GROUP_SYSTEM_PROMPT = """

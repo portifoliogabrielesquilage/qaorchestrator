@@ -66,7 +66,7 @@ Construir um ecossistema local de agentes especializados em **Quality Assurance 
 | `QAReviewer` (revisão de `AP-`, `TD-`, `BI-`, `SS-`, provas) | `RV-…` | Implementado e validado |
 | `ProjectAnalyst` (análise do projeto ou de um escopo, com prova conferida e síntese final) | `PA-…`, `F-…` | Incrementos 1, 2 e 3 implementados e validados (23/12/2026) |
 | Persistência SQLite (`data/qa_orchestrator.db`) | 11 tabelas | Implementado |
-| Suíte automatizada (independente do Ollama) | **268 testes** (`testpaths = tests`) | Coletada e validada nas fases |
+| Suíte automatizada (independente do Ollama) | **277 testes** (`testpaths = tests`) | Coletada e validada nas fases |
 
 ### 1.4 Pendências e limitações conhecidas
 
@@ -80,7 +80,7 @@ Construir um ecossistema local de agentes especializados em **Quality Assurance 
 - **Linguagens suportadas:** extração AST de unidades (Fase 5), regras de segurança (Fase 7b) e extração de funções (Fase 7/8) cobrem apenas código Python.
 - **Playwright:** cobre apenas endpoints (API de requisições síncrona), não interface com navegador.
 - **Desempenho em CPU:** com `qwen3:4b-instruct`, chamadas levam de ~10 s a vários minutos; revisão humana permanece obrigatória devido a alucinações/falsos alarmes ocasionais do modelo de 4B.
-- **Limites calibrados para um único modelo:** tamanhos de lote, trechos e tetos de saída estão fixos no código, calibrados para `qwen3:4b-instruct` em CPU (perfis por modelo previstos na etapa 3 da adaptação a modelos locais).
+- **Perfis por modelo calibrados só no 4B:** desde 23/12/2026 os limites escalam por perfil (`LLM_PROFILE`, Seção 12.5). Os fatores dos perfis `medio` e `grande` são estimativas proporcionais ao contexto, ainda não calibradas com um modelo maior (etapa 4).
 
 
 ### 1.5 Estado atual e próximos passos (passagem de trabalho, 19/12/2026)
@@ -91,8 +91,8 @@ Construir um ecossistema local de agentes especializados em **Quality Assurance 
 
 **Próximo, em ordem (decidido pelo usuário):**
 1. ~~Project Analyst — incremento 2: síntese final~~ — **concluído em 23/12/2026** (Seção 11.3).
-2. ~~Project Analyst — incremento 3: auditoria da suíte de testes existente~~ — **concluído em 23/12/2026** (Seção 11.4). **Próximo: etapa 3 (item 3 abaixo).**
-3. Adaptação a modelos locais — **etapa 3**: perfis por modelo (pequeno/médio/grande) ajustando `ChunkLimits`, lotes, `num_ctx`, timeout e um fator sobre o limite de saída de cada agente; perfil sugerido por `/api/show` do Ollama (que informa família, tamanho e contexto) e trocável no `.env`. O perfil "pequeno" deve reproduzir exatamente os valores atuais. Ver `PLANO-MULTI-PROVIDER-LLM.md` (passo 5 e Seção 8.1, itens 3, 4 e 6).
+2. ~~Project Analyst — incremento 3: auditoria da suíte de testes existente~~ — **concluído em 23/12/2026** (Seção 11.4). 
+3. ~~Adaptação a modelos locais — etapa 3: perfis por modelo~~ — **concluída em 23/12/2026** (Seção 12.5). **Próximo: etapa 4.**
 4. Etapa 4: calibração com 2 ou 3 modelos locais, incluindo o Project Analyst no benchmark (a proporção de constatações verificadas é a medida).
 5. Fase 9: orquestração multiagente e jobs em segundo plano. Provedores remotos (Gemini primeiro) só depois de tudo isso.
 
@@ -700,6 +700,7 @@ pytest -q                           # suíte offline (257 testes)
 | `APP_NAME` / `APP_VERSION` | `QA Agent Ecosystem` / `0.1.0` | Metadados da API |
 | `LLM_PROVIDER` | `ollama` | Provedor de modelo; por enquanto só `ollama` (valor inválido impede a API de iniciar) |
 | `LLM_MAX_CONCURRENCY` | `1` | Chamadas simultâneas ao modelo; as excedentes esperam na fila |
+| `LLM_PROFILE` | `auto` | Perfil por modelo: `auto` (pelo tamanho informado pelo Ollama), `pequeno`, `medio` ou `grande` (Seção 12.5) |
 | `OLLAMA_BASE_URL` | `http://127.0.0.1:11434` | Endereço local do Ollama |
 | `OLLAMA_MODEL` | `qwen3:4b-instruct` | Modelo padrão |
 | `OLLAMA_TIMEOUT_SECONDS` | `240.0` (`.env.example`: `600`) | Recomendado `600` em CPU |
@@ -775,6 +776,23 @@ curl -X POST http://127.0.0.1:8002/reviews -H "Content-Type: application/json" \
 
 ---
 
+### 12.5 Perfis por modelo (`LLM_PROFILE`, etapa 3, 23/12/2026)
+
+Os limites de cada agente continuam no próprio agente, calibrados para o `qwen3:4b-instruct` em CPU. O perfil só **multiplica** esses valores, então o perfil `pequeno` reproduz exatamente o comportamento anterior (fatores 1 e sem `num_ctx`).
+
+| Perfil | Quando (auto) | `num_ctx` | Entrada | Saída | Lotes | Timeout | Constatações por pedaço |
+|---|---|---|---|---|---|---|---|
+| `pequeno` | até 7B ou tamanho desconhecido | padrão do servidor | ×1 | ×1 | ×1 | ×1 | 6 |
+| `medio` | 7B a 13B | 8.192 | ×2 | ×1,5 | ×2 | ×1,5 | 8 |
+| `grande` | 13,5B ou mais | 16.384 | ×4 | ×2 | ×3 | ×2 | 10 |
+
+- **Código:** `app/core/llm/profiles.py` (`ModelProfile`, `choose_profile`, `resolve_profile`). A guarda (`GuardedProvider`) resolve o perfil uma vez, na primeira chamada, e aplica o fator de saída a todo `max_output_tokens`. A auditoria `llm_call` registra o teto escalado e o original (`base_max_output_tokens`). O `OllamaProvider` envia `options.num_ctx`, sem o qual o Ollama cortaria a entrada em silêncio, e escala o timeout.
+- **Escolha automática:** `/api/show` do Ollama (tamanho em parâmetros e contexto máximo do modelo). O perfil desce um nível enquanto o contexto máximo do modelo não comportar o `num_ctx`. Se o Ollama não responder, usa `pequeno` e tenta de novo depois de 60 s. `LLM_PROFILE=pequeno|medio|grande` fixa o perfil (útil para testar um modelo pequeno com mais contexto). Os testes fixam `pequeno` no `conftest.py`.
+- **O que escala por entrada:** pedaços do Project Analyst (`chunk_limits_for`) e a entrada da síntese (`synthesis_limits_for`); trechos de código do desenho de testes; contexto de classe e de testes do Automation Engineer; descrição, saída, logs, trechos e linhas do Bug Investigator; código, relatório e achados enviados ao QA Reviewer; linhas por função na revisão. **Por lote:** unidades por lote no desenho de testes, achados por lote na triagem de segurança e número de trechos na investigação. **Por saída:** as 15 chamadas, via guarda.
+- **Rastreabilidade:** `/health` traz `llm_profile` (fatores, origem, motivo e capacidade lida); o campo `llm` de todo registro e evento ganha `profile`; `options.profile` nas análises do projeto.
+- **Validação real:** com `LLM_PROFILE=auto`, o `qwen3:4b-instruct` é identificado como 4B (contexto máximo de 262.144 tokens) → `pequeno`. Forçando `medio`, o Ollama recarregou o modelo com contexto de 8.192 tokens (3,9 GB) e respondeu normalmente. Trocar de perfil recarrega o modelo no Ollama na primeira chamada.
+- **Pendente (etapa 4):** os fatores de `medio` e `grande` são estimativas proporcionais ao contexto e precisam ser calibrados com modelos de 7–8B e 14B. A amostra do `/repositories/analyze` (18 KB) e os limites do QA Analyst ainda não escalam.
+
 ## 13. Histórico de Commits, Evolução e Reconciliação
 
 ### 13.1 Histórico completo de commits do Git
@@ -805,7 +823,8 @@ curl -X POST http://127.0.0.1:8002/reviews -H "Content-Type: application/json" \
 | 22 | `5001155` | `2026-12-21` | Lucas | **Project Analyst, incremento 2 (síntese final)**: `synthesis.py` (entrada compacta, dois níveis, `SynthesisLimits`), conferência de citações `F-…`, nomes sem base, `synthesize` e `POST /project-analyses/{id}/synthesis`. *(263 testes)* | `main` |
 | 23 | `533ad50` | `2026-12-23` | Lucas | **Síntese: rastreabilidade**: prompt pede citação frase a frase e "Testes" só com constatações de teste; a entrada informa quantos arquivos de teste foram lidos; novos avisos `uncited_sentences` e `tests_citing_other_kinds` (não invalidam). Validado em `PA-87fb5c92a936`: "Testes" corrigida, mas o 4B segue juntando citações no fim do parágrafo (motiva a síntese estruturada). *(265 testes)* | `main` |
 | 24 | `44518b2` | `2026-12-23` | Lucas | **Síntese estruturada (padrão)**: itens com frase e citações restritas aos IDs verificados por JSON Schema; o sistema monta o texto e escreve "Limites" e as seções sem constatações; riscos ordenados e repetidos descartados; `SynthesisLimits.structured` alterna com o texto livre. Validado em `PA-87fb5c92a936`: 0 avisos, 0 frases sem citação, 5,7 min. Incremento 2 concluído. *(267 testes)* | `main` |
-| 25 | _este commit_ | `2026-12-23` | Lucas | **Project Analyst, incremento 3 — auditoria da suíte de testes existente**: `suite_audit.py` (regras do QA Reviewer em testes existentes, rota inexistente, testes pulados, arquivos sem teste; cruzamento testes × unidades), constatações `source: "regra"`, `audit_tests` no `POST /project-analyses`, seção no relatório e na síntese. Validado em `PA-43750bcd915c`. *(268 testes)* | `main` |
+| 25 | `7c73258` | `2026-12-23` | Lucas | **Project Analyst, incremento 3 — auditoria da suíte de testes existente**: `suite_audit.py` (regras do QA Reviewer em testes existentes, rota inexistente, testes pulados, arquivos sem teste; cruzamento testes × unidades), constatações `source: "regra"`, `audit_tests` no `POST /project-analyses`, seção no relatório e na síntese. Validado em `PA-43750bcd915c`. *(268 testes)* | `main` |
+| 26 | _este commit_ | `2026-12-23` | Lucas | **Adaptação a modelos locais, etapa 3: perfis por modelo**: `profiles.py` (`pequeno`, `medio`, `grande`), `LLM_PROFILE=auto` pelo `/api/show` do Ollama, fator de saída na guarda, `num_ctx` e timeout no Ollama, limites de entrada e de lote escalados nos agentes; `pequeno` reproduz os valores anteriores. `/health` com `llm_profile`. *(277 testes)* | `main` |
 
 ### 13.2 Marcos cronológicos pré-commit inicial (conforme `docs/08-changelog.md`)
 

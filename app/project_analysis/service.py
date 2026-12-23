@@ -7,12 +7,12 @@ from pathlib import PurePosixPath
 from time import perf_counter
 from typing import Any
 
-from app.agents.project_analyst import KIND_LABELS, KINDS, MAX_FINDINGS_PER_CHUNK, project_analyst
+from app.agents.project_analyst import KIND_LABELS, KINDS, project_analyst
 from app.core.audit import AuditLog
-from app.core.llm import LLMError, describe_llm, get_llm_provider
+from app.core.llm import LLMError, current_profile, describe_llm, get_llm_provider
 from app.project_analysis.chunking import (
     CATEGORY_ORDER,
-    DEFAULT_LIMITS,
+    chunk_limits_for,
     Chunk,
     ChunkLimits,
     build_chunks,
@@ -25,7 +25,7 @@ from app.project_analysis.suite_audit import (
     audit_test_suite,
 )
 from app.project_analysis.synthesis import (
-    DEFAULT_SYNTHESIS_LIMITS,
+    synthesis_limits_for,
     SynthesisLimits,
     run_synthesis,
 )
@@ -294,14 +294,23 @@ class ProjectAnalysisService:
         store: ProjectAnalysisStore,
         inspector: RepositoryInspector,
         audit: AuditLog,
-        limits: ChunkLimits = DEFAULT_LIMITS,
-        synthesis_limits: SynthesisLimits = DEFAULT_SYNTHESIS_LIMITS,
+        limits: ChunkLimits | None = None,
+        synthesis_limits: SynthesisLimits | None = None,
     ) -> None:
         self.store = store
         self.inspector = inspector
         self.audit = audit
-        self.limits = limits
-        self.synthesis_limits = synthesis_limits
+        # None = segue o perfil do modelo ativo, lido a cada análise.
+        self._limits = limits
+        self._synthesis_limits = synthesis_limits
+
+    @property
+    def limits(self) -> ChunkLimits:
+        return self._limits or chunk_limits_for(current_profile())
+
+    @property
+    def synthesis_limits(self) -> SynthesisLimits:
+        return self._synthesis_limits or synthesis_limits_for(current_profile())
 
     async def create(
         self,
@@ -318,10 +327,12 @@ class ProjectAnalysisService:
         root = self.inspector.validate_path(repository_path)
         inventory = self.inspector.inspect(str(root), max_files=MAX_INVENTORY_FILES)
         scope = select_scope([f.path for f in inventory.files], paths)
-        files, skipped = read_project_files(root, scope, self.limits)
+        limits = self.limits
+        max_findings = current_profile().findings_per_chunk
+        files, skipped = read_project_files(root, scope, limits)
         if not files:
             raise ValueError("Nenhum arquivo analisável no escopo (código, testes, documentação ou configuração).")
-        chunks = build_chunks(files, self.limits)
+        chunks = build_chunks(files, limits)
         to_analyze = chunks[:max_chunks]
         if not await get_llm_provider().health_check():
             raise ProjectAnalystUnavailableError("O modelo não está disponível.")
@@ -340,7 +351,9 @@ class ProjectAnalysisService:
                 )
                 break
             try:
-                raw = await project_analyst.analyze_chunk(chunk_text=chunk.render(), files=chunk.files)
+                raw = await project_analyst.analyze_chunk(
+                    chunk_text=chunk.render(), files=chunk.files, max_findings=max_findings
+                )
                 summary, items, truncated = parse_chunk_response(raw)
             except (LLMError, ValueError) as error:
                 consecutive_errors += 1
@@ -351,7 +364,7 @@ class ProjectAnalysisService:
             if truncated:
                 warnings.append(f"Pedaço {chunk.index}: resposta cortada; aproveitadas {len(items)} constatações completas.")
             summaries.append({"chunk": chunk.index, "files": chunk.files, "summary": summary.strip()[:600]})
-            for item in items[:MAX_FINDINGS_PER_CHUNK]:
+            for item in items[:max_findings]:
                 if not isinstance(item, dict) or item.get("kind") not in KINDS:
                     continue
                 statement = str(item.get("statement") or "").strip()
@@ -405,7 +418,9 @@ class ProjectAnalysisService:
             ),
             "options": {
                 "max_chunks": max_chunks,
-                "max_chunk_chars": self.limits.max_chunk_chars,
+                "profile": current_profile().name,
+                "max_chunk_chars": limits.max_chunk_chars,
+                "max_findings_per_chunk": max_findings,
                 "synthesize": synthesize,
                 "audit_tests": audit_tests,
                 "max_synthesis_input_chars": self.synthesis_limits.max_input_chars,

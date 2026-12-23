@@ -8,7 +8,7 @@ from typing import Any
 
 from app.agents.security_tester import security_tester
 from app.core.audit import AuditLog
-from app.core.llm import LLMError, describe_llm, get_llm_provider
+from app.core.llm import LLMError, current_profile, describe_llm, get_llm_provider
 from app.repositories.inspector import RepositoryInspector
 from app.security.rules import SEVERITIES, SEVERITY_ORDER, code_excerpt, scan_repository
 from app.storage.audit_store import SecurityScanStore
@@ -317,7 +317,8 @@ class SecurityScanService:
         to_triage = sorted(candidates, key=lambda f: SEVERITY_ORDER[f["severity"]])[:max_triage] if triage else []
         if to_triage and not await get_llm_provider().health_check():
             raise SecurityTesterUnavailableError("Ollama não está disponível.")
-        batches = [to_triage[i:i + TRIAGE_BATCH] for i in range(0, len(to_triage), TRIAGE_BATCH)]
+        size = current_profile().batch(TRIAGE_BATCH)
+        batches = [to_triage[i:i + size] for i in range(0, len(to_triage), size)]
         while batches:
             batch = [{**f, "excerpt": code_excerpt(root_path, f)} for f in batches.pop(0)]
             ids = [f["id"] for f in batch]

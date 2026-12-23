@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any
 
 from app.repositories.inspector import RepositoryInspector
+from app.core.llm import current_profile
 
 THIRD_PARTY_ALLOWED = {"pytest", "playwright", "httpx", "fastapi", "starlette", "pydantic"}
 FORBIDDEN_MODULES = {"subprocess", "socket", "ctypes", "multiprocessing", "shutil", "pty", "requests", "urllib"}
@@ -497,8 +498,9 @@ def class_context(root: Path, unit: dict[str, Any]) -> str | None:
                 return f"class {class_name}({bases}): sem __init__ próprio."
             text = RepositoryInspector.redact_secrets(ast.get_source_segment(source, init) or "")
             encoded = text.encode("utf-8")
-            if len(encoded) > MAX_CLASS_CONTEXT_BYTES:
-                text = encoded[:MAX_CLASS_CONTEXT_BYTES].decode("utf-8", errors="ignore") + "\n# [...]"
+            limit = current_profile().input(MAX_CLASS_CONTEXT_BYTES)
+            if len(encoded) > limit:
+                text = encoded[:limit].decode("utf-8", errors="ignore") + "\n# [...]"
             return f"class {class_name}:\n    {text}"
     return None
 
@@ -543,7 +545,7 @@ def project_test_context(root: Path, unit: dict[str, Any], test_files: list[str]
     tests = [f for f in candidates if f not in conftests]
     ranked = sorted(tests, key=lambda f: (-score(f), f))
     parts: list[str] = []
-    budget = MAX_TEST_CONTEXT_BYTES
+    budget = current_profile().input(MAX_TEST_CONTEXT_BYTES)
     for relative in conftests[:1] + ranked[:1]:
         excerpt = _excerpt(root, relative, budget // (2 if not parts else 1))
         if excerpt:

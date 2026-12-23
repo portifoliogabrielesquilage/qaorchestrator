@@ -12,6 +12,7 @@ from typing import Any
 
 from app.agents.project_analyst import SYNTHESIS_GROUPS, SYNTHESIS_SECTIONS, project_analyst
 from app.core.llm import describe_llm, get_llm_provider
+from app.core.llm.profiles import ModelProfile
 
 SENTENCE_SPLIT = re.compile(r"(?<=[.!?])\s+|\n+")
 MIN_SENTENCE_CHARS = 30
@@ -52,6 +53,15 @@ class SynthesisLimits:
 
 
 DEFAULT_SYNTHESIS_LIMITS = SynthesisLimits()
+
+
+def synthesis_limits_for(profile: ModelProfile) -> SynthesisLimits:
+    """Entrada maior para modelos com mais contexto; a saída é escalada na guarda do provedor."""
+    base = DEFAULT_SYNTHESIS_LIMITS
+    return SynthesisLimits(
+        max_input_chars=profile.input(base.max_input_chars),
+        max_summary_chars=profile.input(base.max_summary_chars),
+    )
 
 
 def format_finding(finding: dict[str, Any]) -> str:

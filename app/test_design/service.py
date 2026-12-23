@@ -7,7 +7,7 @@ from typing import Any
 
 from app.agents.case_designer import CASE_TYPES, PRIORITIES, case_designer
 from app.core.audit import AuditLog
-from app.core.llm import LLMError, describe_llm, get_llm_provider
+from app.core.llm import LLMError, current_profile, describe_llm, get_llm_provider
 from app.repositories.inspector import RepositoryInspector
 from app.storage.audit_store import TestDesignStore
 from app.test_design.units import CodeUnit, batch_units, extract_units
@@ -222,7 +222,15 @@ class TestDesignService:
         if generate and mode == "per_type":
             calls = [([unit], case_type) for unit in extraction.units for case_type in CASE_TYPES]
         elif generate:
-            calls = [(batch, None) for batch in batch_units(extraction.units)]
+            profile = current_profile()
+            calls = [
+                (batch, None)
+                for batch in batch_units(
+                    extraction.units,
+                    max_batch_bytes=profile.input(3_000),
+                    max_per_batch=profile.batch(3),
+                )
+            ]
         call_limit = max_cases_per_type if mode == "per_type" else max_cases_per_unit
 
         if calls and not await get_llm_provider().health_check():

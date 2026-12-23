@@ -2,6 +2,7 @@ import logging
 import json
 import uuid
 from time import perf_counter
+from typing import Any
 
 from fastapi import FastAPI, HTTPException, Response
 from pydantic import BaseModel, Field
@@ -114,7 +115,7 @@ async def root() -> dict[str, str]:
 
 
 @app.get("/health")
-async def health() -> dict[str, str | bool]:
+async def health() -> dict[str, Any]:
     provider = get_llm_provider()
     available = await provider.health_check()
     status = "online" if available else "offline"
@@ -127,6 +128,8 @@ async def health() -> dict[str, str | bool]:
         "llm_model": provider.model,
         "llm_remote": provider.is_remote,
         "llm": status,
+        # Perfil por modelo: nome, fatores, num_ctx, origem (auto ou configurado) e motivo.
+        "llm_profile": provider.describe_profile(),
     }
 
 

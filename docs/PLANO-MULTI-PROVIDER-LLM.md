@@ -257,5 +257,5 @@ Cada passo deve manter a suíte inteira verde (com mocks HTTP — sem chave real
    - `app/core/llm/openai_compat.py` (destrava LM Studio, vLLM, OpenRouter, Groq e endpoints OpenAI-like);
    - `app/core/llm/anthropic.py`;
    - `app/core/llm/openai.py`.
-5. **Conectar `ProviderProfile` aos limites dos agentes/serviços:** substituir constantes fixas de truncamento/lote pela leitura do perfil do provider ativo (mantendo valores atuais como perfil padrão do Ollama 4B).
+5. **Conectar `ProviderProfile` aos limites dos agentes/serviços** — *implementado (etapa 3, 23/12/2026) como perfis por modelo (`app/core/llm/profiles.py`, `LLM_PROFILE`), não por provider, conforme a Seção 8.1, itens 3, 4 e 6; ver `DOCUMENTACAO-COMPLETA.md`, Seção 12.5*: substituir constantes fixas de truncamento/lote pela leitura do perfil do provider ativo (mantendo valores atuais como perfil padrão do Ollama 4B).
 6. **Validação comparativa e documentação:** rodar benchmark real nos casos do `eclipsee_backend`, atualizar `docs/DOCUMENTACAO-COMPLETA.md` e `README.md`.

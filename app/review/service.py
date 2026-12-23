@@ -20,7 +20,7 @@ from app.agents.qa_reviewer import ADHERENCE, CASE_ASSESSMENT, SS_ASSESSMENT, qa
 from app.automation.codegen import GeneratedCodeError, assemble_file, new_file_diff
 from app.automation.service import TestGenerator
 from app.core.audit import AuditLog
-from app.core.llm import LLMError, describe_llm, get_llm_provider
+from app.core.llm import LLMError, current_profile, describe_llm, get_llm_provider
 from app.investigation.collector import _enclosing_range
 from app.investigation.service import CODE_CITATION, check_citations, split_sections
 from app.repositories.inspector import RepositoryInspector
@@ -759,10 +759,12 @@ def code_range(files: FileCache, relative: str, line: int, context: int = 8) -> 
     if not enclosing:
         return max(1, line - context), min(len(lines), line + context)
     start, end = enclosing
-    if end - start >= MAX_FUNCTION_LINES:
-        start, end = max(start, line - 10), min(end, max(start, line - 10) + MAX_FUNCTION_LINES - 1)
+    profile = current_profile()
+    max_function_lines = profile.input(MAX_FUNCTION_LINES)
+    if end - start >= max_function_lines:
+        start, end = max(start, line - 10), min(end, max(start, line - 10) + max_function_lines - 1)
     # Corta pelas bordas até caber, sempre mantendo a linha do achado.
-    while sum(len(l) + 8 for l in lines[start - 1:end]) > MAX_FINDING_CODE_CHARS and end - start > 2 * context:
+    while sum(len(l) + 8 for l in lines[start - 1:end]) > profile.input(MAX_FINDING_CODE_CHARS) and end - start > 2 * context:
         if end - line > line - start:
             end -= 1
         else:

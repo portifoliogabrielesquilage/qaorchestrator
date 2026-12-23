@@ -8,6 +8,7 @@ from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 
 from app.repositories.inspector import RepositoryInspector
+from app.core.llm.profiles import ModelProfile
 
 
 @dataclass(frozen=True)
@@ -19,6 +20,11 @@ class ChunkLimits:
 
 
 DEFAULT_LIMITS = ChunkLimits()
+
+
+def chunk_limits_for(profile: ModelProfile) -> ChunkLimits:
+    """Pedaços maiores para modelos com mais contexto (perfil pequeno = valores acima)."""
+    return ChunkLimits(max_chunk_chars=profile.input(DEFAULT_LIMITS.max_chunk_chars))
 
 SOURCE_SUFFIXES = {
     ".py", ".js", ".jsx", ".ts", ".tsx", ".java", ".kt", ".go", ".rs", ".rb", ".php",

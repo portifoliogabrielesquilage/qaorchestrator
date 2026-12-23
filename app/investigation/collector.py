@@ -17,6 +17,7 @@ from typing import Any
 from app.repositories.git_files import safe_git_env
 from app.repositories.inspector import RepositoryInspector
 from app.test_design.units import extract_units
+from app.core.llm import current_profile
 
 MAX_DESCRIPTION_BYTES = 1_500
 MAX_TEST_OUTPUT_BYTES = 2_000
@@ -219,10 +220,12 @@ def _enclosing_range(source: str, line: int) -> tuple[int, int] | None:
 
 def build_excerpts(root: Path, locations: list[Location]) -> tuple[list[Excerpt], bool]:
     excerpts: list[Excerpt] = []
-    budget = MAX_CODE_BYTES
+    profile = current_profile()
+    budget = profile.input(MAX_CODE_BYTES)
+    max_lines = profile.input(MAX_EXCERPT_LINES)
     exhausted = False
     for location in locations:
-        if len(excerpts) >= MAX_EXCERPTS:
+        if len(excerpts) >= profile.batch(MAX_EXCERPTS):
             exhausted = True
             break
         if any(e.file == location.file and e.start <= location.line <= e.end for e in excerpts):
@@ -236,18 +239,18 @@ def build_excerpts(root: Path, locations: list[Location]) -> tuple[list[Excerpt]
             continue
         span = _enclosing_range(source, location.line) if location.file.endswith(".py") else None
         start, end = span or (location.line - CONTEXT_LINES, location.line + CONTEXT_LINES)
-        if end - start + 1 > MAX_EXCERPT_LINES:
+        if end - start + 1 > max_lines:
             if location.source == "símbolo citado":
                 # A linha é a da definição: o corpo vem depois dela.
-                start, end = location.line, location.line + MAX_EXCERPT_LINES - 1
+                start, end = location.line, location.line + max_lines - 1
             else:
-                half = MAX_EXCERPT_LINES // 2
+                half = max_lines // 2
                 start, end = location.line - half, location.line + half
         start, end = max(start, 1), min(end, len(lines))
         numbered = "\n".join(f"{n:>5} | {lines[n - 1]}" for n in range(start, end + 1))
         text = RepositoryInspector.redact_secrets(numbered)
         encoded = text.encode("utf-8")
-        limit = min(MAX_EXCERPT_BYTES, budget)
+        limit = min(profile.input(MAX_EXCERPT_BYTES), budget)
         if limit < 200:
             exhausted = True
             break
@@ -313,9 +316,10 @@ def collect_context(
     inventory = inspector.inspect(str(root), max_files=1000)
     files = {item.path for item in inventory.files}
 
-    description_text, description_cut = clean_input(description, MAX_DESCRIPTION_BYTES, "head")
-    output_text, output_cut = clean_input(test_output, MAX_TEST_OUTPUT_BYTES, "tail")
-    logs_text, logs_cut = clean_input(logs, MAX_LOGS_BYTES, "tail")
+    profile = current_profile()
+    description_text, description_cut = clean_input(description, profile.input(MAX_DESCRIPTION_BYTES), "head")
+    output_text, output_cut = clean_input(test_output, profile.input(MAX_TEST_OUTPUT_BYTES), "tail")
+    logs_text, logs_cut = clean_input(logs, profile.input(MAX_LOGS_BYTES), "tail")
     if not (description_text or output_text or logs_text):
         raise ValueError("Informe ao menos um dos campos: description, test_output ou logs.")
 

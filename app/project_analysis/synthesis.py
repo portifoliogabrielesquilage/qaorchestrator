@@ -44,7 +44,11 @@ class SynthesisLimits:
     max_input_chars: int = 3_500
     max_summary_chars: int = 160
     max_output_tokens: int = 1_400
-    group_max_output_tokens: int = 700
+    group_max_output_tokens: int = 900
+    # True: o modelo devolve itens (frase + citações) num JSON Schema e o sistema
+    # monta o texto; citar fora dos IDs verificados fica impossível. False: texto
+    # livre com títulos fixos, para perfis/provedores que escrevem bem sem schema.
+    structured: bool = True
 
 
 DEFAULT_SYNTHESIS_LIMITS = SynthesisLimits()
@@ -242,10 +246,14 @@ def find_unsupported_names(
     return unsupported
 
 
-def find_uncited_sentences(sections: dict[str, str]) -> dict[str, list[str]]:
+def find_uncited_sentences(
+    sections: dict[str, str], exempt: frozenset[str] = frozenset()
+) -> dict[str, list[str]]:
     """Frases sem nenhuma citação [F-…] nas seções que exigem rastreabilidade."""
     uncited: dict[str, list[str]] = {}
     for title in REQUIRED_CITATION_SECTIONS:
+        if title in exempt:
+            continue
         for raw in SENTENCE_SPLIT.split(sections.get(title, "")):
             sentence = raw.strip().lstrip("-*• ").strip()
             if len(sentence) >= MIN_SENTENCE_CHARS and not FINDING_CITATION.search(sentence):
@@ -253,8 +261,16 @@ def find_uncited_sentences(sections: dict[str, str]) -> dict[str, list[str]]:
     return uncited
 
 
-def check_synthesis_citations(report: str, analysis: dict[str, Any]) -> dict[str, Any]:
-    """Confere citações [F-...], seções obrigatórias e nomes sem base na síntese."""
+def check_synthesis_citations(
+    report: str,
+    analysis: dict[str, Any],
+    exempt_sections: frozenset[str] = frozenset(),
+) -> dict[str, Any]:
+    """Confere citações [F-...], seções obrigatórias e nomes sem base na síntese.
+
+    ``exempt_sections``: seções escritas pelo sistema por falta de constatações
+    (ex.: projeto sem riscos verificados), que não têm o que citar.
+    """
     all_by_id = {f["id"]: f for f in analysis.get("findings") or [] if "id" in f}
     verified_by_id = {fid: f for fid, f in all_by_id.items() if f.get("verified")}
 
@@ -269,10 +285,11 @@ def check_synthesis_citations(report: str, analysis: dict[str, Any]) -> dict[str
     sections_without_citations = [
         title
         for title in REQUIRED_CITATION_SECTIONS
-        if not any(cid in verified_by_id for cid in FINDING_CITATION.findall(sections.get(title, "")))
+        if title not in exempt_sections
+        and not any(cid in verified_by_id for cid in FINDING_CITATION.findall(sections.get(title, "")))
     ]
     unsupported_names = find_unsupported_names(sections, verified_by_id, analysis.get("inventory") or {})
-    uncited_sentences = find_uncited_sentences(sections)
+    uncited_sentences = find_uncited_sentences(sections, exempt_sections)
     tests_citing_other_kinds = [
         cid
         for cid in dict.fromkeys(FINDING_CITATION.findall(sections.get("Testes", "")))
@@ -353,6 +370,11 @@ async def run_synthesis(
     limits: SynthesisLimits = DEFAULT_SYNTHESIS_LIMITS,
 ) -> dict[str, Any]:
     """Gera a síntese final a partir das constatações verificadas já salvas."""
+    if limits.structured:
+        # Import tardio: o módulo estruturado reaproveita as funções deste.
+        from app.project_analysis.structured_synthesis import run_structured_synthesis
+
+        return await run_structured_synthesis(analysis, limits)
     started = perf_counter()
     verified = [f for f in analysis.get("findings") or [] if f.get("verified")]
     single_input = build_single_input(analysis, verified, limits)

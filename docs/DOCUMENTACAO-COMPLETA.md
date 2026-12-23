@@ -64,9 +64,9 @@ Construir um ecossistema local de agentes especializados em **Quality Assurance 
 | `BugInvestigator` (localização, trechos, `git log`, citações) | `BI-…` | Implementado e validado |
 | `SecurityTester` (regras AST, triagem, casos fixos, `qg-2`) | `SS-…`, `SF-…` | Implementado e validado |
 | `QAReviewer` (revisão de `AP-`, `TD-`, `BI-`, `SS-`, provas) | `RV-…` | Implementado e validado |
-| `ProjectAnalyst` (análise do projeto ou de um escopo, com prova conferida e síntese final) | `PA-…`, `F-…` | Incremento 1 validado; incremento 2 implementado (em validação real) |
+| `ProjectAnalyst` (análise do projeto ou de um escopo, com prova conferida e síntese final) | `PA-…`, `F-…` | Incrementos 1 e 2 implementados e validados; incremento 3 planejado |
 | Persistência SQLite (`data/qa_orchestrator.db`) | 11 tabelas | Implementado |
-| Suíte automatizada (independente do Ollama) | **265 testes** (`testpaths = tests`) | Coletada e validada nas fases |
+| Suíte automatizada (independente do Ollama) | **267 testes** (`testpaths = tests`) | Coletada e validada nas fases |
 
 ### 1.4 Pendências e limitações conhecidas
 
@@ -90,7 +90,7 @@ Construir um ecossistema local de agentes especializados em **Quality Assurance 
 **Concluído nesta sessão:** documentação consolidada; adaptação a modelos locais — etapa 1 (interface `LLMProvider`, `/no_think` só no provedor, fila de chamadas) e etapa 2 (redação no envio, auditoria `llm_call`, `request_id` em todos os eventos, campo `llm` nos registros); imports automáticos de `unittest.mock`; inventário pelo Git (respeita `.gitignore`, ignora repositórios aninhados); Project Analyst incremento 1.
 
 **Próximo, em ordem (decidido pelo usuário):**
-1. **Project Analyst — incremento 2: síntese final** (especificação completa na Seção 11.3).
+1. ~~Project Analyst — incremento 2: síntese final~~ — **concluído em 23/12/2026** (Seção 11.3).
 2. Project Analyst — incremento 3: auditoria da suíte de testes existente (Seção 11.4).
 3. Adaptação a modelos locais — **etapa 3**: perfis por modelo (pequeno/médio/grande) ajustando `ChunkLimits`, lotes, `num_ctx`, timeout e um fator sobre o limite de saída de cada agente; perfil sugerido por `/api/show` do Ollama (que informa família, tamanho e contexto) e trocável no `.env`. O perfil "pequeno" deve reproduzir exatamente os valores atuais. Ver `PLANO-MULTI-PROVIDER-LLM.md` (passo 5 e Seção 8.1, itens 3, 4 e 6).
 4. Etapa 4: calibração com 2 ou 3 modelos locais, incluindo o Project Analyst no benchmark (a proporção de constatações verificadas é a medida).
@@ -571,7 +571,7 @@ Regras em `app/review/reports.py` (nova versão `BI-…` ou `SS-…`; achados de
 ## 11. Agente de Análise do Projeto — Project Analyst (`Em construção`)
 
 - **Objetivo:** o modelo lê o projeto (ou um escopo de pastas e arquivos) e detecta linguagens, frameworks, dependências, configuração, componentes, testes, documentação e riscos; o sistema confere a prova de cada afirmação. Decisões do usuário (19/12/2026): **o modelo faz as detecções** (funciona em qualquer linguagem) e **o sistema confere a prova** (pensando também em quem usa modelos locais mais robustos).
-- **Estado:** incremento 1 concluído (commit `772c755`); **incremento 2 é o próximo trabalho** (Seção 11.3); incremento 3 planejado (Seção 11.4).
+- **Estado:** incrementos 1 e 2 concluídos e validados (23/12/2026); **incremento 3 é o próximo trabalho** (Seção 11.4).
 
 ### 11.1 Incremento 1 — leitura, detecção por pedaço e conferência (`Concluído`)
 
@@ -598,7 +598,7 @@ curl -s -X POST http://127.0.0.1:8002/project-analyses -H "Content-Type: applica
 curl -s http://127.0.0.1:8002/project-analyses/PA-…/report
 ```
 
-### 11.3 Incremento 2 — síntese final (`Implementado; aguardando validação real`)
+### 11.3 Incremento 2 — síntese final (`Concluído`)
 
 **Objetivo:** depois da leitura por pedaços, o modelo junta as constatações **verificadas** numa análise geral do projeto, sem ler o código de novo e sem acrescentar fatos.
 
@@ -608,6 +608,8 @@ curl -s http://127.0.0.1:8002/project-analyses/PA-…/report
 - inventário determinístico e cobertura (pedaços lidos de quantos, arquivos não lidos, número de não verificadas).
 
 **Caber no 4B (contexto de 4.096 tokens):** se a entrada passar de um teto (ex.: 3.500 caracteres, num `SynthesisLimits` ao lado de `ChunkLimits` para a etapa 3 ajustar), fazer em dois níveis: uma chamada por grupo de tipos (riscos; componentes e configuração; frameworks, dependências e linguagens; testes e documentação), cada uma devolvendo um resumo curto que **já cita os `F-…`**; depois uma chamada final que combina esses resumos. Projetos pequenos: uma chamada só.
+
+> **Como ficou (23/12/2026):** a especificação abaixo foi implementada em `5001155` (síntese em texto livre). A validação real mostrou que o 4B junta citações no fim do parágrafo e mistura temas, e o padrão passou a ser a **síntese estruturada** (`app/project_analysis/structured_synthesis.py`), descrita no fim desta seção. O texto livre continua disponível com `SynthesisLimits(structured=False)`.
 
 **Saída (texto com títulos fixos, como o Bug Investigator):**
 1. Visão geral do projeto
@@ -634,6 +636,29 @@ curl -s http://127.0.0.1:8002/project-analyses/PA-…/report
 **Testes esperados:** modelo simulado com citações válidas e inválidas; caminho em dois níveis quando há muitas constatações; falha da síntese preservando a leitura; refazer a síntese de uma análise salva; nenhuma constatação não verificada usada como base.
 
 **Validação real sugerida:** refazer a síntese sobre `PA-87fb5c92a936` e conferir se os vários pontos de injeção viram um risco agrupado e priorizado, se o token em cabeçalho aparece e se o `Enum` vira "a confirmar".
+
+**Síntese estruturada (padrão desde 23/12/2026):**
+- **Formato configurável:** `SynthesisLimits.structured` (`True` por padrão). Os perfis da etapa 3 e os provedores externos escolhem entre estruturada e texto livre junto com os demais limites.
+- **O modelo escreve itens, o sistema monta o texto:** JSON Schema (`synthesis_schema` em `app/agents/project_analyst.py`) com uma lista por parte (`visao_geral`, `stack`, `arquitetura`, `testes`, `documentacao`, `riscos`, `recomendacoes`). Cada item tem `statement` e `citations`, com no mínimo 1 citação e as citações restritas por `enum` aos IDs **verificados** daquela chamada. Riscos trazem também `justification`, `to_confirm` e `priority` (a prioridade vem por último, depois da justificativa).
+- **O que o sistema já sabe é escrito sem o modelo:** "Limites desta análise" (cobertura, verificadas e não verificadas, arquivos de teste lidos, arquivos não lidos) e as seções sem constatações (ex.: "Nenhum arquivo de teste foi lido nesta análise (26 no inventário)"). Essas seções ficam isentas da exigência de citação.
+- **Chamadas:** se tudo couber em `max_input_chars`, uma chamada só (`structured_single`); senão, uma por grupo (riscos e recomendações; arquitetura; stack; testes e documentação), divididas em lotes se preciso, mais uma para a visão geral feita a partir dos itens já escritos (`structured_groups`). Sem constatações verificadas, nenhuma chamada (`structured_empty`).
+- **Pós-processamento determinístico:** remove itens repetidos; ordena os riscos por prioridade e descarta o risco cujas citações já estão contidas em outro mais prioritário (aviso "risco(s) repetido(s) descartado(s)"). Uma parte com JSON inválido vira aviso e as outras seguem.
+- **Conferência:** a mesma da síntese em texto (`check_synthesis_citations`), mais os avisos `uncited_sentences` (frases sem citação) e `tests_citing_other_kinds` (a seção "Testes" citando constatações que não são de teste). Esses avisos não invalidam a síntese. O registro guarda os itens em `synthesis.items` (útil para a Fase 9).
+
+**Validação real em `PA-87fb5c92a936` (6 pedaços, 29 verificadas):**
+
+| Versão | Tempo | Frases sem citação | Seção "Testes" | Riscos duplicados | Avisos |
+|---|---|---|---|---|---|
+| Texto v1 (`5001155`) | 4,9 min | várias (14 IDs no fim de um parágrafo) | ✗ política de contribuição tratada como teste | não | 1 (`/docs` sem base) |
+| Texto v2 (prompt ajustado, `533ad50`) | 9,1 min | 3 | ✓, mas com citação à toa | sim (F-021 e F-026 duas vezes) | 3 |
+| **Estruturada** | **5,7 min** | **0** | ✓ escrita pelo sistema | não | **0** |
+
+O resultado: dois riscos "Alta" (injeção de SQL agrupando 7 pontos; tokens nos cabeçalhos da resposta), um item por ponto na arquitetura e na stack, "Testes" e "Limites" exatos.
+
+**Limitações observadas no 4B (comparar na calibração da etapa 4):**
+- `to_confirm` nunca usado: F-021 e F-026 (valor vindo de um `Enum`) entram no risco de injeção como certos. A constatação não diz que é um `Enum`, então a síntese não tem como saber. Possível melhoria futura: a leitura por pedaços ou uma regra AST marcar valores vindos de `Enum`.
+- Recomendações rasas: "criptografar os tokens no cabeçalho" em vez de HTTPS e não devolver o token em dois cabeçalhos.
+- A visão geral repete a arquitetura, e algumas frases citam até 8 IDs (corretas, mas pouco específicas).
 
 ### 11.4 Incremento 3 — auditoria da suíte de testes existente (`Planejado`)
 
@@ -775,7 +800,8 @@ curl -X POST http://127.0.0.1:8002/reviews -H "Content-Type: application/json" \
 | 20 | `772c755` | `2026-12-19` | Lucas | **Project Analyst, incremento 1**: `/project-analyses`, pedaços, detecção tipada, conferência da prova, cobertura e relatório; validado em `PA-e9e888ba4009` e `PA-87fb5c92a936`. *(258 testes)* | `main` |
 | 21 | `64402be` | `2026-12-19` | Lucas | **Documentação**: passagem de trabalho (Seção 1.5) e especificação do incremento 2. | `main` |
 | 22 | `5001155` | `2026-12-21` | Lucas | **Project Analyst, incremento 2 (síntese final)**: `synthesis.py` (entrada compacta, dois níveis, `SynthesisLimits`), conferência de citações `F-…`, nomes sem base, `synthesize` e `POST /project-analyses/{id}/synthesis`. *(263 testes)* | `main` |
-| 23 | _este commit_ | `2026-12-23` | Lucas | **Síntese: rastreabilidade**: prompt pede citação frase a frase e "Testes" só com constatações de teste; a entrada informa quantos arquivos de teste foram lidos; novos avisos `uncited_sentences` e `tests_citing_other_kinds` (não invalidam). Validado em `PA-87fb5c92a936`: "Testes" corrigida, mas o 4B segue juntando citações no fim do parágrafo (motiva a síntese estruturada). *(265 testes)* | `main` |
+| 23 | `533ad50` | `2026-12-23` | Lucas | **Síntese: rastreabilidade**: prompt pede citação frase a frase e "Testes" só com constatações de teste; a entrada informa quantos arquivos de teste foram lidos; novos avisos `uncited_sentences` e `tests_citing_other_kinds` (não invalidam). Validado em `PA-87fb5c92a936`: "Testes" corrigida, mas o 4B segue juntando citações no fim do parágrafo (motiva a síntese estruturada). *(265 testes)* | `main` |
+| 24 | _este commit_ | `2026-12-23` | Lucas | **Síntese estruturada (padrão)**: itens com frase e citações restritas aos IDs verificados por JSON Schema; o sistema monta o texto e escreve "Limites" e as seções sem constatações; riscos ordenados e repetidos descartados; `SynthesisLimits.structured` alterna com o texto livre. Validado em `PA-87fb5c92a936`: 0 avisos, 0 frases sem citação, 5,7 min. Incremento 2 concluído. *(267 testes)* | `main` |
 
 ### 13.2 Marcos cronológicos pré-commit inicial (conforme `docs/08-changelog.md`)
 

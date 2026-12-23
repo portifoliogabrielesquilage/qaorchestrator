@@ -174,10 +174,30 @@ def fake_synthesis_report() -> str:
     ])
 
 
+def schema_ids(schema: dict, part: str) -> list[str]:
+    return schema["properties"][part]["items"]["properties"]["citations"]["items"]["enum"]
+
+
+def fake_structured_synthesis(**kwargs) -> str:
+    """Síntese estruturada simulada: um item por parte pedida, citando o primeiro ID permitido."""
+    schema = kwargs["response_schema"]
+    data = {}
+    for part in schema["required"]:
+        ids = schema_ids(schema, part)
+        if part == "riscos":
+            data[part] = [{"statement": "Risco simulado", "citations": ids[:1], "justification": "importa",
+                           "to_confirm": False, "priority": "media"}]
+        else:
+            data[part] = [{"statement": f"Ponto simulado sobre {part}", "citations": ids[:1]}]
+    return json.dumps(data)
+
+
 def fake_model(**kwargs) -> str:
-    """Uma constatação verdadeira e uma inventada para cada pedaço; síntese quando sem schema."""
+    """Uma constatação verdadeira e uma inventada para cada pedaço; síntese estruturada ou em texto."""
     if kwargs.get("response_schema") is None:
         return fake_synthesis_report()
+    if "findings" not in kwargs["response_schema"]["properties"]:
+        return fake_structured_synthesis(**kwargs)
     files = kwargs["response_schema"]["properties"]["findings"]["items"]["properties"]["file"]["enum"]
     prompt = kwargs["user_prompt"]
     findings = []
@@ -216,7 +236,7 @@ async def test_api_end_to_end_with_verified_and_unverified_findings(repo: Path) 
     assert [f["statement"] for f in unverified] == ["Rota exige autenticação."]
     assert body["coverage"]["files_not_analyzed"] == [] and body["coverage"]["chunks_analyzed"] >= 1
     assert body["llm"]["provider"] == "ollama"
-    assert body["synthesis"]["mode"] == "single" and body["synthesis"]["calls"] == 1
+    assert body["synthesis"]["mode"] == "structured_single" and body["synthesis"]["calls"] == 1
     assert body["synthesis"]["citation_check"]["citations_valid"] is True
     assert body["synthesis"]["citation_check"]["unsupported_names"] == []
     assert body["synthesis"]["citation_check"]["warnings"] == []
@@ -411,7 +431,7 @@ async def test_synthesis_uses_two_levels_and_never_sends_unverified_findings() -
 
     with patch("app.core.llm.llm_provider.chat", new_callable=AsyncMock) as chat:
         chat.side_effect = fake_two_level
-        synthesis = await run_synthesis(analysis, SynthesisLimits(max_input_chars=600))
+        synthesis = await run_synthesis(analysis, SynthesisLimits(max_input_chars=600, structured=False))
 
     assert synthesis["mode"] == "two_level"
     assert synthesis["calls"] >= 3  # ao menos 2 grupos + síntese final
@@ -421,7 +441,7 @@ async def test_synthesis_uses_two_levels_and_never_sends_unverified_findings() -
 @pytest.mark.asyncio
 async def test_synthesis_failure_keeps_chunk_reading_and_marks_partial(repo: Path) -> None:
     def fail_only_synthesis(**kwargs) -> str:
-        if kwargs.get("response_schema") is None:
+        if "findings" not in kwargs["response_schema"]["properties"]:
             raise LLMError("timeout na síntese")
         return fake_model(**kwargs)
 
@@ -467,7 +487,7 @@ async def test_resynthesize_saved_analysis_without_rereading_files(repo: Path) -
 
             def synth_only(**kwargs) -> str:
                 resynth_calls.append(kwargs)
-                return fake_synthesis_report()
+                return fake_structured_synthesis(**kwargs)
 
             chat.side_effect = synth_only
             updated = await c.post(f"/project-analyses/{analysis['id']}/synthesis")
@@ -481,7 +501,7 @@ async def test_resynthesize_saved_analysis_without_rereading_files(repo: Path) -
     assert body["status"] == "completed"
     assert body["synthesis_status"] == "completed"
     assert body["findings"] == analysis["findings"]
-    assert body["synthesis"]["mode"] == "single"
+    assert body["synthesis"]["mode"] == "structured_single"
     assert body["synthesis"]["citation_check"]["citations_valid"] is True
     assert body["synthesis"]["citation_check"]["warnings"] == []
     assert "# Apêndice — Constatações detalhadas" in report.text
@@ -528,3 +548,94 @@ def test_synthesis_input_says_how_many_test_files_were_read() -> None:
 
     block = build_metadata_block(sample_analysis_for_synthesis(), DEFAULT_SYNTHESIS_LIMITS)
     assert "Arquivos de teste lidos nesta análise: 0 (de 1 no inventário)" in block
+
+
+def analysis_with_many_findings() -> dict:
+    analysis = sample_analysis_for_synthesis()
+    for index in range(4, 14):
+        kind = "risco" if index % 2 == 0 else "componente"
+        analysis["findings"].append({
+            "id": f"F-{index:03d}", "kind": kind,
+            "statement": f"Constatação verificada número {index} sobre comportamento em módulo analisado.",
+            "file": "app/siconfi.py", "line": index * 2, "evidence": f"linha_{index}",
+            "verified": True, "verification": "confere",
+        })
+    return analysis
+
+
+@pytest.mark.asyncio
+async def test_structured_synthesis_cites_each_sentence_and_merges_repeated_risks() -> None:
+    analysis = analysis_with_many_findings()
+    requests: list[dict] = []
+
+    def fake(**kwargs) -> str:
+        requests.append(kwargs)
+        schema = kwargs["response_schema"]
+        parts = schema["required"]
+        if "riscos" in parts:
+            ids = schema_ids(schema, "riscos")
+            return json.dumps({
+                "riscos": [
+                    {"statement": "SQL montado com f-string", "citations": ids[:3], "justification": "permite injeção",
+                     "to_confirm": False, "priority": "alta"},
+                    # Repete parte das mesmas constatações com prioridade menor: deve ser descartado.
+                    {"statement": "Coluna dinâmica sem validação", "citations": ids[1:2], "justification": "pode falhar",
+                     "to_confirm": True, "priority": "media"},
+                    {"statement": "Valor vem de outro módulo", "citations": ids[3:4], "justification": "depende do tipo",
+                     "to_confirm": True, "priority": "baixa"},
+                ],
+                "recomendacoes": [{"statement": "Parametrizar as consultas", "citations": ids[:1]},
+                                  {"statement": "Exportar em formato .parquet sem citação", "citations": []}],
+            })
+        if parts == ["visao_geral"]:
+            return json.dumps({"visao_geral": [{"statement": "API de dados com rotas de consulta",
+                                                "citations": schema_ids(schema, "visao_geral")[:2]}]})
+        return json.dumps({part: [{"statement": f"Item de {part}", "citations": schema_ids(schema, part)[:1]}]
+                           for part in parts})
+
+    with patch("app.core.llm.llm_provider.chat", new_callable=AsyncMock) as chat:
+        chat.side_effect = fake
+        synthesis = await run_synthesis(analysis, SynthesisLimits(max_input_chars=600))
+
+    assert synthesis["mode"] == "structured_groups"
+    for request in requests:
+        schema = request["response_schema"]
+        for part in schema["required"]:
+            assert "F-003" not in schema_ids(schema, part)  # não verificada nunca é citável
+        assert "redis" not in request["user_prompt"]
+    report = synthesis["report"]
+    assert "- **Alta**: SQL montado com f-string — permite injeção [F-002, F-004, F-006]." in report
+    assert "Coluna dinâmica" not in report
+    assert "- **Baixa** *(a confirmar)*: Valor vem de outro módulo" in report
+    assert "- Recomendado, não executado: Parametrizar as consultas [F-002]." in report
+    assert "- Recomendado, não executado: Exportar em formato .parquet sem citação." in report
+    assert "Nenhum arquivo de teste foi lido nesta análise (1 no inventário)" in report
+    assert "## Limites desta análise" in report and "Arquivos de teste lidos: 0 de 1" in report
+    check = synthesis["citation_check"]
+    assert check["citations_valid"] is True
+    assert check["uncited_sentences"] == {}
+    assert any("risco(s) repetido(s) descartado(s)" in w for w in synthesis["warnings"])
+    assert synthesis["items"]["riscos"][0]["priority"] == "alta"
+
+
+@pytest.mark.asyncio
+async def test_structured_synthesis_survives_an_invalid_part_and_skips_model_without_findings() -> None:
+    analysis = analysis_with_many_findings()
+
+    def fake(**kwargs) -> str:
+        if "riscos" in kwargs["response_schema"]["required"]:
+            return '{"riscos": [{"statement": "cortado'
+        return fake_structured_synthesis(**kwargs)
+
+    with patch("app.core.llm.llm_provider.chat", new_callable=AsyncMock) as chat:
+        chat.side_effect = fake
+        synthesis = await run_synthesis(analysis, SynthesisLimits(max_input_chars=600))
+    assert any("Resposta inválida para riscos, recomendacoes" in w for w in synthesis["warnings"])
+    assert "Nenhum risco entre as constatações verificadas." in synthesis["report"]
+
+    empty = {**sample_analysis_for_synthesis(), "findings": []}
+    with patch("app.core.llm.llm_provider.chat", new_callable=AsyncMock) as chat:
+        result = await run_synthesis(empty)
+    assert chat.await_count == 0
+    assert result["mode"] == "structured_empty" and result["calls"] == 0
+    assert result["citation_check"]["citations_valid"] is True

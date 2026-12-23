@@ -1,7 +1,9 @@
 """Política de comandos permitidos: allowlist de ferramentas e argumentos."""
 
 import importlib.util
+import os
 import re
+import subprocess
 import sys
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -114,12 +116,13 @@ class CommandExecutionPolicy:
             raise CommandNotAllowedError(
                 f"Comando '{command}' não está na allowlist. Permitidos: {sorted(self.commands)}."
             )
-        if not self.is_available(command):
-            raise ToolUnavailableError(f"A ferramenta '{command}' não está instalada no ambiente da API.")
         if len(arguments) > self.MAX_ARGUMENTS:
             raise CommandNotAllowedError(f"Máximo de {self.MAX_ARGUMENTS} argumentos.")
 
         root = repository_root.resolve()
+        python_executable = self._resolve_python(root, spec.module)
+        if python_executable is None:
+            raise ToolUnavailableError(f"A ferramenta '{command}' não está instalada no ambiente da API.")
         accepted: list[str] = []
         index = 0
         while index < len(arguments):
@@ -147,8 +150,32 @@ class CommandExecutionPolicy:
                 accepted.append(self._validate_path_argument(argument, spec, root))
             index += 1
 
-        argv = (self.python_executable, "-m", spec.module, *spec.base_args, *accepted)
+        argv = (python_executable, "-m", spec.module, *spec.base_args, *accepted)
         return ValidatedCommand(command=command, arguments=tuple(accepted), argv=argv, cwd=root)
+
+    def _resolve_python(self, root: Path, module: str) -> str | None:
+        """Prefere o .venv/venv do repositório alvo quando possui o módulo; senão usa o da API."""
+        for venv_name in (".venv", "venv"):
+            candidate = root / venv_name / "bin" / "python"
+            if candidate.is_file() and os.access(candidate, os.X_OK) and self._venv_has_module(candidate, module):
+                return str(candidate)
+        if importlib.util.find_spec(module) is not None:
+            return self.python_executable
+        return None
+
+    @staticmethod
+    def _venv_has_module(python_bin: Path, module: str) -> bool:
+        try:
+            proc = subprocess.run(
+                [str(python_bin), "-c", "import importlib.util, sys; sys.exit(0 if importlib.util.find_spec(sys.argv[1]) else 1)", module],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                timeout=5,
+                check=False,
+            )
+            return proc.returncode == 0
+        except (OSError, subprocess.SubprocessError):
+            return False
 
     def _check_raw(self, argument: str) -> None:
         if not argument or len(argument) > self.MAX_ARGUMENT_LENGTH:

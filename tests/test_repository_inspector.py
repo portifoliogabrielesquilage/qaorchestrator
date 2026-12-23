@@ -187,3 +187,24 @@ def test_folder_outside_git_falls_back_to_filesystem_listing(tmp_path: Path) -> 
     inventory = RepositoryInspector([tmp_path]).inspect(str(tmp_path))
     assert inventory.file_listing == "filesystem"
     assert [f.path for f in inventory.files] == ["app.py"]
+
+
+def test_inspector_detects_java_maven_and_multistack_tests(tmp_path: Path) -> None:
+    (tmp_path / "pom.xml").write_text("<project/>", encoding="utf-8")
+    (tmp_path / "src" / "main" / "java").mkdir(parents=True)
+    (tmp_path / "src" / "main" / "java" / "App.java").write_text("class App {}", encoding="utf-8")
+    (tmp_path / "src" / "test" / "java").mkdir(parents=True)
+    (tmp_path / "src" / "test" / "java" / "AppTest.java").write_text("class AppTest {}", encoding="utf-8")
+    (tmp_path / "src" / "test" / "java" / "AppIT.java").write_text("class AppIT {}", encoding="utf-8")
+    (tmp_path / "frontend").mkdir()
+    (tmp_path / "frontend" / "app.spec.ts").write_text("test('ok', () => {})", encoding="utf-8")
+
+    inventory = RepositoryInspector([tmp_path]).inspect(str(tmp_path))
+
+    assert "Maven" in inventory.frameworks
+    assert "Java" in inventory.languages
+    assert set(inventory.test_files) == {
+        "frontend/app.spec.ts",
+        "src/test/java/AppIT.java",
+        "src/test/java/AppTest.java",
+    }

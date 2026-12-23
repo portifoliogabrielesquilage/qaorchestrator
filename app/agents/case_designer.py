@@ -8,7 +8,7 @@ from app.test_design.units import CodeUnit
 
 CASE_TYPES = ["positivo", "negativo", "borda"]
 PRIORITIES = ["alta", "media", "baixa"]
-# Contexto do Ollama local: 4.096 tokens. ~1.400 de entrada + 2.000 de saída cabem.
+# Limites-base do perfil pequeno: ~1.400 tokens de entrada + 2.000 de saída.
 # Com 1.200, uma validação real teve o JSON cortado no meio.
 BATCH_MAX_OUTPUT_TOKENS = 2_000
 # Modo por tipo: uma unidade e um tipo por chamada, resposta curta.

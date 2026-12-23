@@ -59,6 +59,7 @@ def build_orchestrator(approvals: ApprovalService) -> QAOrchestrator:
         gate=QualityGateEvaluator(),
         audit=audit_log,
         security_scans=SecurityScanStore(approvals.store.db_path),
+        bug_investigator=build_bug_investigation_service(approvals),
     )
 
 

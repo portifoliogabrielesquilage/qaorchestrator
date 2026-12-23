@@ -87,6 +87,25 @@ def test_policy_reports_unavailable_tool(repo: Path) -> None:
         policy.validate("ghost", [], repo)
 
 
+def test_policy_prefers_target_repo_venv_when_module_is_available(repo: Path) -> None:
+    venv_python = repo / ".venv" / "bin" / "python"
+    venv_python.parent.mkdir(parents=True)
+    venv_python.symlink_to(sys.executable)
+
+    validated = CommandExecutionPolicy().validate("pytest", ["-q"], repo)
+    assert validated.argv[0] == str(venv_python)
+
+
+def test_policy_falls_back_to_api_python_when_target_venv_lacks_module(repo: Path) -> None:
+    venv_python = repo / "venv" / "bin" / "python"
+    venv_python.parent.mkdir(parents=True)
+    venv_python.write_text("#!/bin/sh\nexit 1\n", encoding="utf-8")
+    venv_python.chmod(0o755)
+
+    validated = CommandExecutionPolicy().validate("pytest", ["-q"], repo)
+    assert validated.argv[0] == sys.executable
+
+
 # Persistência ---------------------------------------------------------------------
 
 

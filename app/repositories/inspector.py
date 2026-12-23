@@ -66,13 +66,17 @@ class RepositoryInspector:
     LANGUAGE_BY_SUFFIX = {
         ".py": "Python",
         ".js": "JavaScript",
+        ".jsx": "JavaScript",
         ".ts": "TypeScript",
+        ".tsx": "TypeScript",
         ".java": "Java",
         ".go": "Go",
         ".rs": "Rust",
         ".rb": "Ruby",
         ".php": "PHP",
         ".cs": "C#",
+        ".ex": "Elixir",
+        ".exs": "Elixir",
     }
     FRAMEWORK_MARKERS = {
         "fastapi": "FastAPI",
@@ -82,11 +86,18 @@ class RepositoryInspector:
         "playwright.config.ts": "Playwright",
         "pytest.ini": "Pytest",
         "pyproject.toml": "Python project configuration",
+        "pom.xml": "Maven",
+        "build.gradle": "Gradle",
+        "build.gradle.kts": "Gradle",
+        "go.mod": "Go",
+        "Cargo.toml": "Cargo",
+        "mix.exs": "Elixir/Mix",
+        "Gemfile": "Ruby/Bundler",
     }
     READABLE_SUFFIXES = {
-        ".md", ".rst", ".txt", ".toml", ".yaml", ".yml", ".json", ".ini",
-        ".cfg", ".conf", ".py", ".js", ".ts", ".java", ".go", ".rs",
-        ".rb", ".php", ".cs", ".lock",
+        ".md", ".rst", ".txt", ".toml", ".yaml", ".yml", ".json", ".xml", ".ini",
+        ".cfg", ".conf", ".py", ".js", ".jsx", ".ts", ".tsx", ".java", ".go", ".rs",
+        ".rb", ".php", ".cs", ".ex", ".exs", ".csproj", ".sln", ".lock",
     }
     REDACTED = redaction.REDACTED
     # Atribuições cujo nome de chave contém um termo sensível, em qualquer posição
@@ -120,7 +131,7 @@ class RepositoryInspector:
             if value.strip()
         ]
 
-    def inspect(self, repository_path: str, max_files: int = 200) -> RepositoryInventory:
+    def inspect(self, repository_path: str, max_files: int | None = None) -> RepositoryInventory:
         root = self._validate_path(repository_path)
         languages: set[str] = set()
         frameworks: set[str] = set()
@@ -142,7 +153,7 @@ class RepositoryInspector:
                 skipped_files += 1
                 skipped_breakdown[reason] = skipped_breakdown.get(reason, 0) + 1
                 continue
-            if len(files) >= max_files:
+            if max_files is not None and len(files) >= max_files:
                 truncated = True
                 break
 
@@ -394,8 +405,15 @@ class RepositoryInspector:
     @staticmethod
     def _looks_like_test(path: Path) -> bool:
         name = path.name.lower()
+        posix = path.as_posix().lower()
         return (
             name.startswith("test_")
-            or name.endswith("_test.py")
-            or "/tests/" in path.as_posix().lower()
+            or name.endswith(("_test.py", "_test.go", "_test.exs", "_test.rb", "_spec.rb", "test.java", "tests.java", "test.cs", "tests.cs"))
+            or path.name.endswith("IT.java")
+            or ".test." in name
+            or ".spec." in name
+            or "/tests/" in posix
+            or "/test/" in posix
+            or "/spec/" in posix
+            or "/__tests__/" in posix
         )

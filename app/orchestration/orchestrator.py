@@ -17,17 +17,15 @@ from typing import Any
 
 from app.agents.qa_analyst import qa_analyst
 from app.core.audit import AuditLog
-from app.core.llm import LLMError, get_llm_provider
+from app.core.llm import LLMError, LLMUnavailableError, get_llm_provider
 from app.execution.approvals import ApprovalService, ApprovalStateError
-from app.execution.evidence_analysis import (
-    OllamaUnavailableError,
-    analyze_evidences,
-    execution_fact,
-)
+from app.execution.evidence_analysis import analyze_evidences, execution_fact
 from app.execution.executor import ExecutorBusyError
 from app.execution.policy import CommandNotAllowedError, ToolUnavailableError
+from app.investigation.service import BugInvestigationService, InvestigatorUnavailableError
 from app.orchestration.planner import VerificationPlanner
 from app.orchestration.quality_gate import GateInput, QualityGateEvaluator
+from app.orchestration.graph import build_qa_graph
 from app.repositories.inspector import RepositoryAccessError, RepositoryInspector
 from app.security.service import gate_summary
 from app.storage.audit_store import QARunStore, SecurityScanStore
@@ -50,6 +48,7 @@ class SecurityScanLinkError(ValueError):
 
 class QAOrchestrator:
     AGENT = "qa-orchestrator"
+    TERMINAL_STATES = TERMINAL_STATES
 
     def __init__(
         self,
@@ -60,8 +59,10 @@ class QAOrchestrator:
         gate: QualityGateEvaluator,
         audit: AuditLog,
         security_scans: SecurityScanStore | None = None,
+        bug_investigator: BugInvestigationService | None = None,
     ) -> None:
         self.security_scans = security_scans
+        self.bug_investigator = bug_investigator
         self.store = store
         self.inspector = inspector
         self.approvals = approvals
@@ -69,6 +70,7 @@ class QAOrchestrator:
         self.gate = gate
         self.audit = audit
         self._locks: dict[str, asyncio.Lock] = {}
+        self._graph = build_qa_graph(self)
 
     # API pública ---------------------------------------------------------------
 
@@ -114,14 +116,11 @@ class QAOrchestrator:
         self.get(run_id)
         lock = self._locks.setdefault(run_id, asyncio.Lock())
         async with lock:
-            while True:
-                run = self.get(run_id)
-                state = run["state"]
-                if state in TERMINAL_STATES:
-                    return run
-                handler = getattr(self, f"_step_{state}")
-                if not await handler(run, request_id):
-                    return self.get(run_id)  # bloqueado aguardando ação humana
+            await self._graph.ainvoke(
+                {"run_id": run_id, "request_id": request_id},
+                config={"recursion_limit": len(TERMINAL_STATES) + 16},
+            )
+            return self.get(run_id)
 
     def report(self, run_id: str) -> dict[str, Any]:
         run = self.get(run_id)
@@ -162,6 +161,7 @@ class QAOrchestrator:
                 if e
             ],
             "quality_gate": run["quality_gate"],
+            "bug_investigation": run.get("bug_investigation"),
             "analysis": {
                 "generated_by": "qa-analyst (modelo de linguagem; complementar ao quality_gate)",
                 "context_analysis": run["context_analysis"],
@@ -180,7 +180,7 @@ class QAOrchestrator:
     async def _step_inspecting(self, run: dict[str, Any], request_id: str) -> bool:
         try:
             inventory = self.inspector.inspect(
-                run["repository_path"], max_files=run["options"].get("max_files", 200)
+                run["repository_path"], max_files=run["options"].get("max_files")
             )
         except (RepositoryAccessError, OSError) as error:
             self._transition(
@@ -220,7 +220,7 @@ class QAOrchestrator:
         try:
             root = self.inspector.validate_path(run["repository_path"])
             inventory = self.inspector.inspect(
-                str(root), max_files=run["options"].get("max_files", 200)
+                str(root), max_files=run["options"].get("max_files")
             )
         except (RepositoryAccessError, OSError) as error:
             self._transition(
@@ -314,12 +314,19 @@ class QAOrchestrator:
         evidences = [e for eid in evidence_ids if (e := self.approvals.store.get_evidence(eid))]
         if evidences and run["options"].get("include_final_analysis", True):
             final_analysis = await self._final_analysis(run, evidences, gate)
+        bug_investigation = None
+        run_investigation = run["options"].get("include_bug_investigation")
+        if run_investigation is None:
+            run_investigation = run["options"].get("include_final_analysis", True)
+        if gate["verdict"] == "FAIL" and evidences and run_investigation and self.bug_investigator is not None:
+            bug_investigation = await self._auto_investigate(run, evidences, gate, request_id)
         self._transition(
             run, "completed", request_id,
             {"verdict": gate["verdict"], "evidence_ids": evidence_ids},
             evidence_ids=evidence_ids,
             quality_gate=gate,
             final_analysis=final_analysis,
+            bug_investigation=bug_investigation,
         )
         return True
 
@@ -398,7 +405,7 @@ class QAOrchestrator:
     ) -> tuple[str | None, str | None]:
         try:
             if not await get_llm_provider().health_check():
-                return None, "Ollama indisponível; plano gerado apenas pelo inventário."
+                return None, "Provedor de LLM indisponível; plano gerado apenas pelo inventário."
             text = await qa_analyst.analyze(
                 project_name=run["project_name"],
                 project_context=json.dumps(
@@ -432,9 +439,55 @@ class QAOrchestrator:
                     "note": "O veredito é determinístico; não o altere, apenas explique.",
                 },
             )
-        except (OllamaUnavailableError, LLMError) as error:
+        except (LLMUnavailableError, LLMError) as error:
             return {"error": str(error)}
         return {
             **{k: v for k, v in result.items() if k != "structured_analysis"},
             "structured_analysis": result["structured_analysis"].model_dump(),
+        }
+
+    async def _auto_investigate(
+        self,
+        run: dict[str, Any],
+        evidences: list[dict[str, Any]],
+        gate: dict[str, Any],
+        request_id: str,
+    ) -> dict[str, Any]:
+        """Aciona o Bug Investigator automaticamente quando o Quality Gate falha."""
+        failed = [
+            e for e in evidences
+            if e["timed_out"] or e["exit_code"] != 0 or e["repository_modified"]
+        ]
+        target_evidences = failed or evidences
+        reasons = "; ".join(r["detail"] for r in gate["reasons"])
+        description = (
+            f"Quality Gate FAIL na sessão {run['id']} ({run['project_name']}): {reasons}. "
+            "Analise a causa raiz nos arquivos citados e proponha a solução."
+        )
+        test_output = "\n\n".join(
+            f"Comando: {e['command']} (exit_code={e['exit_code']}, timed_out={e['timed_out']})\n"
+            f"{e.get('stdout') or ''}"
+            for e in target_evidences
+        )
+        logs = "\n\n".join(
+            stderr for e in target_evidences if (stderr := (e.get("stderr") or "").strip())
+        ) or None
+        try:
+            assert self.bug_investigator is not None
+            inv = await self.bug_investigator.create(
+                repository_path=run["repository_path"],
+                requested_by=run["requested_by"],
+                description=description,
+                test_output=test_output,
+                logs=logs,
+                request_id=request_id,
+            )
+        except (InvestigatorUnavailableError, LLMError, RepositoryAccessError, ValueError) as error:
+            return {"error": str(error)}
+        return {
+            "id": inv["id"],
+            "report_url": f"/bug-investigations/{inv['id']}/report",
+            "report": inv["report"],
+            "sections": inv["sections"],
+            "citation_check": inv["citation_check"],
         }

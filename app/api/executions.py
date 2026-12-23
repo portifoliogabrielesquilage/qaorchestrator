@@ -11,18 +11,13 @@ from pydantic import BaseModel, Field
 from app.core.audit import audit_log
 from app.core.config import settings
 from app.core.metrics import metrics
-from app.core.llm import LLMError
+from app.core.llm import LLMError, LLMUnavailableError
 from app.execution.approvals import (
     ApprovalService,
     ApprovalStateError,
     RequestNotFoundError,
 )
-from app.execution.evidence_analysis import (
-    OllamaUnavailableError,
-    analyze_evidences,
-    evidence_status,
-    execution_fact,
-)
+from app.execution.evidence_analysis import analyze_evidences, evidence_status, execution_fact
 from app.execution.executor import ExecutorBusyError
 from app.execution.policy import CommandNotAllowedError, ToolUnavailableError
 from app.repositories.inspector import RepositoryAccessError
@@ -298,9 +293,9 @@ async def analyze_evidences_endpoint(
     started_at = metrics.start()
     try:
         result = await analyze_evidences(body.project_name, body.objective, evidences)
-    except (OllamaUnavailableError, LLMError) as error:
+    except (LLMUnavailableError, LLMError) as error:
         metrics.finish(started_at, success=False)
-        unavailable = isinstance(error, OllamaUnavailableError)
+        unavailable = isinstance(error, LLMUnavailableError)
         audit_log.record(
             request_id=request_id,
             operation="evidence_analyze",

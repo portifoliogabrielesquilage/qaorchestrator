@@ -9,8 +9,10 @@ from app.core.llm import LLMError
 from app.main import app, repository_inspector
 from app.project_analysis.chunking import ChunkLimits, build_chunks, categorize, read_project_files
 from app.project_analysis.service import parse_chunk_response, render_report, select_scope
+from app.project_analysis.suite_audit import audit_test_suite
 from app.project_analysis.synthesis import SynthesisLimits, check_synthesis_citations, run_synthesis
 from app.project_analysis.verification import verify_finding
+from app.repositories.inspector import RepositoryInspector
 
 ROUTES = '''from fastapi import APIRouter, Depends
 
@@ -773,3 +775,112 @@ async def test_bigger_profile_reads_bigger_chunks_and_allows_more_findings(repo:
     chunk_calls = [k for k in schemas if "findings" in (k.get("response_schema") or {}).get("properties", {})]
     assert chunk_calls and all(k["response_schema"]["properties"]["findings"]["maxItems"] == 8 for k in chunk_calls)
     assert "até 8 constatações" in chunk_calls[0]["system_prompt"]
+
+
+def test_suite_audit_audits_java_tests(tmp_path: Path) -> None:
+    test_dir = tmp_path / "src" / "test" / "java" / "com" / "acme"
+    test_dir.mkdir(parents=True)
+    (test_dir / "OrderServiceTest.java").write_text(
+        """package com.acme;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Disabled;
+import static org.assertj.core.api.Assertions.assertThat;
+
+class OrderServiceTest {
+    @Test
+    void okTest() {
+        assertThat(1 + 1).isEqualTo(2);
+    }
+
+    @Test
+    @Disabled
+    void noAssertAndSleep() throws Exception {
+        Thread.sleep(100);
+        try {
+            doSomething();
+        } catch (RuntimeException e) {
+            // engolida
+        }
+    }
+}
+""",
+        encoding="utf-8",
+    )
+
+    inspector = RepositoryInspector([tmp_path])
+    audit = audit_test_suite(inspector, str(tmp_path))
+    rules = {(i.test, i.rule) for i in audit.issues}
+
+    assert audit.test_files == 1
+    assert audit.test_functions == 2
+    assert ("noAssertAndSleep", "skipped") in rules
+    assert ("noAssertAndSleep", "no-assertion") in rules
+    assert ("noAssertAndSleep", "sleep") in rules
+    assert ("noAssertAndSleep", "swallowed-exception") in rules
+    assert not any(t == "okTest" for t, _ in rules)
+
+
+def test_suite_audit_audits_elixir_csharp_js_and_ruby(tmp_path: Path) -> None:
+    (tmp_path / "test").mkdir()
+    (tmp_path / "test" / "orders_test.exs").write_text(
+        """defmodule OrdersTest do
+  test "ok" do
+    assert 1 == 1
+  end
+
+  @tag :skip
+  test "sem assert" do
+    Process.sleep(10)
+  end
+end
+""",
+        encoding="utf-8",
+    )
+    (tmp_path / "Tests").mkdir()
+    (tmp_path / "Tests" / "OrderTests.cs").write_text(
+        """class OrderTests {
+    [Fact]
+    public void Valid() { Assert.True(true); }
+
+    [Fact(Skip = "wip")]
+    public void Empty() { Thread.Sleep(50); }
+}
+""",
+        encoding="utf-8",
+    )
+    (tmp_path / "app.spec.ts").write_text(
+        """it("works", () => { expect(1).toBe(1); });
+it.skip("broken", () => { setTimeout(() => {}, 10); });
+""",
+        encoding="utf-8",
+    )
+    (tmp_path / "spec").mkdir()
+    (tmp_path / "spec" / "order_spec.rb").write_text(
+        """it "passes" do
+  expect(1).to eq(1)
+end
+
+xit "empty" do
+  sleep 1
+end
+""",
+        encoding="utf-8",
+    )
+
+    audit = audit_test_suite(RepositoryInspector([tmp_path]), str(tmp_path))
+    rules = {(Path(i.file).name, i.test, i.rule) for i in audit.issues}
+
+    assert audit.test_files == 4
+    assert audit.test_functions == 8
+    assert ("orders_test.exs", "sem assert", "skipped") in rules
+    assert ("orders_test.exs", "sem assert", "no-assertion") in rules
+    assert ("orders_test.exs", "sem assert", "sleep") in rules
+    assert ("OrderTests.cs", "Empty", "skipped") in rules
+    assert ("OrderTests.cs", "Empty", "no-assertion") in rules
+    assert ("OrderTests.cs", "Empty", "sleep") in rules
+    assert ("app.spec.ts", "broken", "skipped") in rules
+    assert ("app.spec.ts", "broken", "no-assertion") in rules
+    assert ("app.spec.ts", "broken", "sleep") in rules
+    assert ("order_spec.rb", "empty", "skipped") in rules
+    assert ("order_spec.rb", "empty", "no-assertion") in rules
+    assert ("order_spec.rb", "empty", "sleep") in rules

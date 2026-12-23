@@ -8,7 +8,7 @@ sustentada por uma evidência rastreável.
 Feito com **FastAPI**, usando modelos locais via **Ollama**. Por padrão é o
 `qwen3:4b-instruct`, que roda em CPU. Nenhum código sai da sua máquina.
 
-> Status: **Fases 1 a 8 concluídas** (incluindo Bug Investigator, Security Tester e QA Reviewer), com 277 testes automatizados passando.
+> Status: **Fases 1 a 9 concluídas** (incluindo Bug Investigator, Security Tester, QA Reviewer, Project Analyst e orquestração LangGraph), com **283 testes automatizados** passando.
 > Projeto em desenvolvimento ativo.
 
 ---
@@ -40,7 +40,8 @@ princípio oposto:
 | **QA Analyst** | Análise de qualidade de um contexto ou de um repositório inteiro: problemas, riscos, cenários e lacunas |
 | **Inspeção de repositório** | Inventário somente leitura, restrito a diretórios autorizados, com redação de segredos |
 | **Execução controlada** | Roda comandos de teste aprovados e guarda a saída como evidência em SQLite |
-| **QA Orchestrator** | Sessão de QA completa: inspeção → plano → aprovação → execução → Quality Gate → relatório |
+| **QA Orchestrator** | Sessão de QA completa em grafo **LangGraph**: inspeção → plano → aprovação → execução (com `.venv` do projeto alvo) → Quality Gate → investigação automática de falhas (`Bug Investigator`) |
+| **Project Analyst** | Análise do projeto inteiro ou de um escopo com citações verificadas, síntese estruturada e auditoria determinística de suíte multi-linguagem |
 | **Test Designer** | Casos de teste estruturados (JSON Schema) a partir do código, com cobertura e lacunas; exporta JSON e Markdown |
 | **Automation Engineer** | Converte casos escolhidos por você em testes Pytest ou Playwright, com validação estática, entregues como diff |
 | **Bug Investigator** | A partir de uma falha relatada (descrição, saída de teste, log), localiza o código, consulta o Git e propõe hipóteses de causa raiz com citações verificadas |
@@ -109,7 +110,7 @@ Mais exemplos, incluindo Test Designer e Automation Engineer, estão em
 | Área | Endpoints |
 |---|---|
 | Sistema | `GET /health`, `GET /metrics`, `GET /docs` |
-| Análise | `POST /agents/qa-analyst/run`, `POST /repositories/inspect`, `POST /repositories/analyze` |
+| Análise | `POST /agents/qa-analyst/run`, `POST /repositories/inspect`, `POST /repositories/analyze`, `POST /project-analyses`, `GET /project-analyses/{id}/report` |
 | Execução | `POST /executions/requests`, `…/{id}/approve\|reject\|run`, `GET /evidences/{id}` |
 | Sessões de QA | `POST /qa-runs`, `POST /qa-runs/{id}/advance`, `GET /qa-runs/{id}/report` |
 | Casos de teste | `POST /test-designs`, `GET /test-designs/{id}/export?format=markdown\|json` |
@@ -128,7 +129,8 @@ app/
 ├── core/            # configuração, cliente Ollama, auditoria, métricas
 ├── execution/       # política de comandos, aprovações, executor isolado, evidências
 ├── investigation/   # Bug Investigator: localização da falha, trechos de código, histórico Git
-├── orchestration/   # orquestrador, planejador e Quality Gate
+├── orchestration/   # grafo LangGraph, orquestrador, planejador e Quality Gate
+├── project_analysis/# Project Analyst e auditoria determinística de suíte multi-linguagem
 ├── repositories/    # inspeção segura e redação de segredos
 ├── review/          # QA Reviewer: regras de revisão, opinião do modelo e correções
 ├── security/        # Security Tester: regras estáticas, triagem, casos e relatório
@@ -156,7 +158,7 @@ A suíte usa um modelo simulado e um banco temporário, então roda sem Ollama.
 - [x] **7a**: Bug Investigator
 - [x] **7b**: Security Tester
 - [x] **8**: QA Reviewer
-- [ ] **9**: orquestração multiagente (LangGraph) com interdependência entre agentes
+- [x] **9**: orquestração multiagente (LangGraph) com interdependência entre agentes (incluindo acionamento automático do Bug Investigator em falhas)
 - [ ] **10**: memória e integrações
 - [ ] Suporte a outros provedores (Anthropic, OpenAI, Gemini) além do Ollama
 

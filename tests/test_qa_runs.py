@@ -262,6 +262,52 @@ async def test_failing_tests_produce_fail_verdict(repo: Path) -> None:
     assert done["quality_gate"]["verdict"] == "FAIL"
     assert done["quality_gate"]["reasons"][0]["rule"] == "exit_code"
     assert done["final_analysis"] is None
+    assert done["bug_investigation"] is None
+
+
+@pytest.mark.asyncio
+async def test_failing_tests_trigger_bug_investigator_when_enabled(repo: Path) -> None:
+    (repo / "tests" / "test_broken.py").write_text("def test_no():\n    assert False\n", encoding="utf-8")
+    report_md = (
+        "## Resumo da falha\nFalha em test_no.\n\n"
+        "## Fatos observados\n- assert False\n\n"
+        "## Hipóteses de causa raiz\n- Asserção falsa [código: tests/test_broken.py:2]\n\n"
+        "## Possível regressão\nSem indício.\n\n"
+        "## Passos para reproduzir\n- Rodar pytest\n\n"
+        "## Caso de teste de regressão sugerido\n- Ajustar asserção\n\n"
+        "## Informações que precisam ser investigadas\n- Nenhuma\n"
+    )
+    with (
+        patch("app.core.llm.llm_provider.health_check", new_callable=AsyncMock) as check,
+        patch("app.investigation.service.bug_investigator.investigate", new_callable=AsyncMock) as investigate,
+    ):
+        check.return_value = True
+        investigate.return_value = report_md
+        async with client() as c:
+            run = await create_run(
+                c,
+                repo,
+                include_context_analysis=False,
+                include_final_analysis=False,
+                include_bug_investigation=True,
+            )
+            await c.post(
+                f"/executions/requests/{run['approval_ids'][0]}/approve",
+                json={"decided_by": "humano"}, headers=TOKEN,
+            )
+            done = (await c.post(f"/qa-runs/{run['id']}/advance")).json()
+            inv_id = done["bug_investigation"]["id"]
+            bi_report = await c.get(f"/bug-investigations/{inv_id}/report")
+            qa_report = (await c.get(f"/qa-runs/{run['id']}/report")).json()
+
+    assert done["state"] == "completed"
+    assert done["quality_gate"]["verdict"] == "FAIL"
+    assert inv_id.startswith("BI-")
+    assert "tests/test_broken.py" in investigate.call_args.kwargs["context_text"]
+    assert done["bug_investigation"]["report_url"] == f"/bug-investigations/{inv_id}/report"
+    assert bi_report.status_code == 200
+    assert "Resumo da falha" in bi_report.text
+    assert qa_report["bug_investigation"]["id"] == inv_id
 
 
 @pytest.mark.asyncio

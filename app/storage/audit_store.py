@@ -271,6 +271,7 @@ CREATE TABLE IF NOT EXISTS qa_runs (
     context_analysis_error TEXT,
     quality_gate TEXT,
     final_analysis TEXT,
+    bug_investigation TEXT,
     error TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_qa_runs_state ON qa_runs(state);
@@ -295,6 +296,7 @@ _JSON_RUN_FIELDS = (
     "evidence_ids",
     "quality_gate",
     "final_analysis",
+    "bug_investigation",
 )
 _UPDATABLE_RUN_FIELDS = {
     "inventory_summary",
@@ -305,6 +307,7 @@ _UPDATABLE_RUN_FIELDS = {
     "context_analysis_error",
     "quality_gate",
     "final_analysis",
+    "bug_investigation",
     "error",
 }
 
@@ -316,6 +319,9 @@ class QARunStore(AuditStore):
         super().__init__(db_path)
         with self._connect() as connection:
             connection.executescript(QA_RUN_SCHEMA)
+            cols = {row["name"] for row in connection.execute("PRAGMA table_info(qa_runs)")}
+            if "bug_investigation" not in cols:
+                connection.execute("ALTER TABLE qa_runs ADD COLUMN bug_investigation TEXT")
 
     def create_run(
         self,

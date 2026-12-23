@@ -58,7 +58,7 @@ Construir um ecossistema local de agentes especializados em **Quality Assurance 
 | `QAAnalyst` (texto livre e análise de repositório em lotes) | `QAAnalysisStructured` | Implementado e validado |
 | `RepositoryInspector` (somente leitura, allowlist, redação, Git) | `skipped_breakdown` | Implementado e validado |
 | Execução controlada de `pytest` (e `ruff`/`mypy` se instalados) | `EXR-…`, `EV-…` | Implementado e validado |
-| `QAOrchestrator` e `QualityGateEvaluator` (`qg-1` → `qg-2`) | `RUN-…` | Implementado e validado |
+| `QAOrchestrator` e `QualityGateEvaluator` (`qg-1` → `qg-2`, grafo **LangGraph**) | `RUN-…` | Implementado e validado |
 | `TestDesigner` (extração AST, `batch`/`per_type`, export JSON/MD) | `TD-…`, `TC-…`, `U-…` | Implementado e validado |
 | `AutomationEngineer` (Pytest e Playwright de endpoints, diff) | `AP-…` | Implementado e validado |
 | `BugInvestigator` (localização, trechos, `git log`, citações) | `BI-…` | Implementado e validado |
@@ -66,12 +66,12 @@ Construir um ecossistema local de agentes especializados em **Quality Assurance 
 | `QAReviewer` (revisão de `AP-`, `TD-`, `BI-`, `SS-`, provas) | `RV-…` | Implementado e validado |
 | `ProjectAnalyst` (análise do projeto ou de um escopo, com prova conferida e síntese final) | `PA-…`, `F-…` | Incrementos 1, 2 e 3 implementados e validados (23/12/2026) |
 | Persistência SQLite (`data/qa_orchestrator.db`) | 11 tabelas | Implementado |
-| Suíte automatizada (independente do Ollama) | **277 testes** (`testpaths = tests`) | Coletada e validada nas fases |
+| Suíte automatizada (independente do Ollama) | **283 testes** (`testpaths = tests`) | Coletada e validada nas fases |
 
 ### 1.4 Pendências e limitações conhecidas
 
 - **Suporte a múltiplos provedores de modelo** (Anthropic, OpenAI, Gemini além do Ollama) — requisito confirmado em 15/12/2026, ainda não implementado; adiado até a conclusão do escopo com modelo local (decisão de 19/12/2026, ver Seção 4.3).
-- **Auditoria da suíte de testes existente:** implementada em 23/12/2026 no Project Analyst (Seção 11.4): só Python, por regras e por referência (nome ou requisição à rota), não por cobertura de linhas; nenhum teste é executado.
+- **Auditoria da suíte de testes existente:** implementada em 23/12/2026 no Project Analyst (Seção 11.4): cobre Python (AST + cruzamento com rotas), Java, C#, JavaScript/TypeScript, Elixir e Ruby, por regras determinísticas; nenhum teste é executado.
 - **Autenticação de usuários:** `requested_by` e `decided_by` são texto livre; ações sensíveis (aprovação de execução e descarte de achado de segurança) são protegidas apenas por `APPROVAL_TOKEN`.
 - **Isolamento por container ou namespace:** execuções da Fase 3 rodam sem container/namespace; testes podem acessar rede e sistema de arquivos (alterações no repositório são detectadas, não impedidas).
 - **Ferramentas opcionais:** `ruff` e `mypy` constam na política da Fase 3, mas não estavam instalados no ambiente validado.
@@ -271,7 +271,7 @@ O sistema pode analisar contexto, planejar tarefas e produzir recomendações. A
 | Aprovação humana | `APPROVAL_TOKEN` via `X-Approval-Token`; desabilitada sem token |
 | Execução de comandos | Allowlist `python -m <ferramenta>`, sem shell, ambiente mínimo e `setrlimit` |
 | Quality Gate | Determinístico (`qg-1` → `qg-2` com segurança desde a Fase 7b); o modelo apenas explica o veredito |
-| Orquestração atual | Máquina de estados própria em SQLite; LangGraph adiado para a Fase 9 |
+| Orquestração atual | Grafo **LangGraph** (`app/orchestration/graph.py`, `StateGraph(QAOrchestrationState)`) com checkpoints em SQLite; aciona `BugInvestigator` automaticamente quando `quality_gate.verdict == "FAIL"` (`include_bug_investigation`) |
 | Planejamento de verificações | Determinístico a partir do inventário; o modelo não propõe comandos |
 | Test Designer | Unidades por AST; JSON Schema (`format` do Ollama); IDs, validação e lacunas determinísticos |
 | Automation Engineer | Apenas propõe diff; validação estática por AST; modelos de código prontos no prompt |
@@ -323,7 +323,7 @@ A execução controlada (Fase 3) e o orquestrador com Quality Gate (Fase 4) fora
 | 8 | QA Reviewer (etapas 1, 2 e 3) | **Concluída** |
 | Antes da 9 | Adaptação a modelos locais de portes diferentes: interface `LLMProvider` só com Ollama, perfis por modelo, redação no envio, auditoria de provider/modelo ([plano](PLANO-MULTI-PROVIDER-LLM.md), passos 1, 2 e 5) | Etapas 1, 2 e 3 concluídas; calibração da etapa 4 adiada |
 | Antes da 9 | **Agente de análise do projeto inteiro** (linguagens, frameworks, dependências, código, documentação e testes, incluindo a auditoria da suíte existente). Ordem (19/12/2026, revista no mesmo dia): **antecipado para antes da etapa 3**, porque o usuário precisa de análise de código já; os tamanhos de leitura ficam num lugar só, com os valores do 4B, para a etapa 3 ajustar depois. A etapa 4 (calibração) passa a incluí-lo no benchmark. O modelo faz as detecções e o sistema confere a prova: cada afirmação cita arquivo e linha, conferidos no arquivo real; o que não se confirma fica marcado como "não verificado" (não é apagado). A proporção confirmada serve de medida de qualidade por modelo | Incremento 1 concluído (`772c755`); próximo: incremento 2 (Seção 11.3) |
-| 9 | Orquestração multiagente com LangGraph | **Próxima — planejada** |
+| 9 | Orquestração multiagente com LangGraph | **Concluída** |
 | 10 | Memória semântica (ChromaDB) e integrações (GitHub, CI/CD) | Planejada |
 | — | Provedores remotos de modelo (Gemini, Anthropic, OpenAI) | Planejado, depois do escopo local ([plano](PLANO-MULTI-PROVIDER-LLM.md)) |
 
@@ -667,7 +667,7 @@ O resultado: dois riscos "Alta" (injeção de SQL agrupando 7 pontos; tokens nos
 - **Cruzamento testes × unidades** (extração por AST da Fase 5, no escopo `paths`; os testes são sempre os do projeto inteiro): **rota chamada por teste** (algum teste faz a requisição, casando método e caminho com o prefixo do router), **só mencionada** (o nome aparece num arquivo de teste, o que não prova verificação) e **sem nenhuma referência**.
 - **Saída:** `test_audit` no registro (resumo, problemas por teste, listas completas) e constatações já verificadas, com `source: "regra"`, a prova sendo a própria linha do arquivo. Elas são agregadas por regra e arquivo, os scripts sem teste juntos e "sem referência" limitado aos 10 arquivos mais relevantes (rotas primeiro), para não afogar a síntese. A entrada da síntese e "Limites desta análise" recebem a linha-resumo da auditoria; o relatório ganha a seção "Auditoria da suíte de testes (regras, sem modelo)".
 - **Validação real (`collector-core-primary`):** só as regras, no projeto inteiro: 92 testes em 25 arquivos; 5 arquivos `test_*.py` na raiz sem nenhum teste (scripts soltos); 3 testes só com verificações fracas (`assert mock.called`, `assert isinstance(limit, int)`, conferidos no código); 86 de 100 rotas sem nenhuma referência nos testes (só as 5 do SICONFI são chamadas). O primeiro rascunho acusava como rota inexistente um teste que simula a API externa do Portal da Transparência, o que motivou a regra da URL absoluta. Análise completa `PA-43750bcd915c` (escopo de 4 arquivos, 19,8 min): 40 constatações, 87,5% verificadas, 4 da auditoria; síntese com 0 avisos, e a seção "Testes" passou de "nenhum teste lido" a 4 itens corretos (verificações fracas, scripts sem teste, `POST /login` e `GET /me` sem teste). Primeira vez que o 4B usou "a confirmar". Variação entre rodadas: desta vez a leitura não registrou o token nos cabeçalhos do `auth.py`, que as duas rodadas anteriores tinham registrado (assunto para a calibração da etapa 4).
-- **Limites:** só Python; referência não é cobertura de linhas; testes que chamam a rota por um helper com caminho montado de outra forma podem não ser reconhecidos como chamada.
+- **Limites e suporte multi-linguagem:** `suite_audit.py` audita também **Java** (`.java`), **C#** (`.cs`), **JavaScript/TypeScript** (`.js`, `.jsx`, `.ts`, `.tsx`), **Elixir** (`.ex`, `.exs`) e **Ruby** (`.rb`) para regras `skipped`, `no-assertion`, `sleep`, `swallowed-exception` e arquivos de teste vazios. O cruzamento com unidades/rotas permanece exclusivo para Python; referência não é cobertura de linhas.
 
 ### 11.5 Ajustes menores observados (não bloqueiam)
 
@@ -824,7 +824,8 @@ Os limites de cada agente continuam no próprio agente, calibrados para o `qwen3
 | 23 | `533ad50` | `2026-12-23` | Lucas | **Síntese: rastreabilidade**: prompt pede citação frase a frase e "Testes" só com constatações de teste; a entrada informa quantos arquivos de teste foram lidos; novos avisos `uncited_sentences` e `tests_citing_other_kinds` (não invalidam). Validado em `PA-87fb5c92a936`: "Testes" corrigida, mas o 4B segue juntando citações no fim do parágrafo (motiva a síntese estruturada). *(265 testes)* | `main` |
 | 24 | `44518b2` | `2026-12-23` | Lucas | **Síntese estruturada (padrão)**: itens com frase e citações restritas aos IDs verificados por JSON Schema; o sistema monta o texto e escreve "Limites" e as seções sem constatações; riscos ordenados e repetidos descartados; `SynthesisLimits.structured` alterna com o texto livre. Validado em `PA-87fb5c92a936`: 0 avisos, 0 frases sem citação, 5,7 min. Incremento 2 concluído. *(267 testes)* | `main` |
 | 25 | `7c73258` | `2026-12-23` | Lucas | **Project Analyst, incremento 3 — auditoria da suíte de testes existente**: `suite_audit.py` (regras do QA Reviewer em testes existentes, rota inexistente, testes pulados, arquivos sem teste; cruzamento testes × unidades), constatações `source: "regra"`, `audit_tests` no `POST /project-analyses`, seção no relatório e na síntese. Validado em `PA-43750bcd915c`. *(268 testes)* | `main` |
-| 26 | _este commit_ | `2026-12-23` | Lucas | **Adaptação a modelos locais, etapa 3: perfis por modelo**: `profiles.py` (`pequeno`, `medio`, `grande`), `LLM_PROFILE=auto` pelo `/api/show` do Ollama, fator de saída na guarda, `num_ctx` e timeout no Ollama, limites de entrada e de lote escalados nos agentes; `pequeno` reproduz os valores anteriores. `/health` com `llm_profile`. *(277 testes)* | `main` |
+| 26 | `67d6720` | `2026-12-23` | Lucas | **Adaptação a modelos locais, etapa 3: perfis por modelo**: `profiles.py` (`pequeno`, `medio`, `grande`), `LLM_PROFILE=auto` pelo `/api/show` do Ollama, fator de saída na guarda, `num_ctx` e timeout no Ollama, limites de entrada e de lote escalados nos agentes; `pequeno` reproduz os valores anteriores. `/health` com `llm_profile`. *(277 testes)* | `main` |
+| 27 | _este commit_ | `2026-12-23` | Lucas | **LangGraph, `.venv` alvo, Bug Investigator integrado e auditoria multi-linguagem**: corrige `StateGraph(QAOrchestrationState)` + `ainvoke` em `graph.py`/`orchestrator.py`; `CommandExecutionPolicy` prefere `.venv`/`venv` do repositório alvo; `_step_evaluating_gate` aciona `BugInvestigator` automaticamente em `FAIL` enviando `stdout`/`stderr` (`include_bug_investigation`, coluna `bug_investigation` em `qa_runs`); remove limite padrão de 200 arquivos no `RepositoryInspector`; amplia `suite_audit.py` e `_looks_like_test` para Java, C#, JS/TS, Elixir e Ruby. *(283 testes)* | `main` |
 
 ### 13.2 Marcos cronológicos pré-commit inicial (conforme `docs/08-changelog.md`)
 

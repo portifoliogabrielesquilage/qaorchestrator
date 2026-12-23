@@ -40,11 +40,12 @@ class QARunCreate(BaseModel):
     project_name: str = Field(min_length=1, max_length=150)
     objective: str = Field(min_length=1, max_length=2000)
     requested_by: str = Field(min_length=1, max_length=100)
-    max_files: int = Field(default=200, ge=1, le=1000)
+    max_files: int | None = Field(default=None, ge=1, le=20_000)
     # Se informado, substitui o plano derivado do inventário.
     verifications: list[VerificationRequest] | None = Field(default=None, max_length=10)
     include_context_analysis: bool = True
     include_final_analysis: bool = True
+    include_bug_investigation: bool | None = None
     # Análise do Security Tester (SS-*) do mesmo repositório considerada pelo Quality Gate.
     security_scan_id: str | None = Field(default=None, max_length=40)
 
@@ -66,6 +67,7 @@ class QARunView(BaseModel):
     context_analysis_error: str | None = None
     quality_gate: dict[str, Any] | None = None
     final_analysis: dict[str, Any] | None = None
+    bug_investigation: dict[str, Any] | None = None
     error: str | None = None
     next_action: str
 
@@ -106,6 +108,7 @@ async def create_qa_run(body: QARunCreate, response: Response) -> QARunView:
                 ),
                 "include_context_analysis": body.include_context_analysis,
                 "include_final_analysis": body.include_final_analysis,
+                "include_bug_investigation": body.include_bug_investigation,
                 "security_scan_id": body.security_scan_id,
             },
             request_id=request_id,

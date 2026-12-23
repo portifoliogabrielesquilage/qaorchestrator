@@ -34,7 +34,7 @@ from app.repositories.inspector import RepositoryInspector
 from app.storage.audit_store import ProjectAnalysisStore
 
 MAX_CONSECUTIVE_ERRORS = 3
-MAX_INVENTORY_FILES = 5_000
+MAX_INVENTORY_FILES = 20_000
 CATEGORY_LABELS = {
     "dependencias": "Dependências",
     "configuracao": "Configuração",

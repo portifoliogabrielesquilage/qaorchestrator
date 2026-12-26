@@ -177,6 +177,37 @@ está em [docs/DOCUMENTACAO-COMPLETA.md](docs/DOCUMENTACAO-COMPLETA.md).
 - Testes Playwright cobrem endpoints (API de requisições), não interface com
   navegador.
 
+## Pontos a melhorar
+
+1. **Engenharia de IA para contexto limitado e saídas extensas:** adotar
+   estratégias de *map-reduce* hierárquico, compactação/rankeamento prévio de
+   constatações e logs grandes, geração incremental por seção e recuperação
+   resiliente de JSON truncado para reduzir latência e perda de qualidade em
+   modelos locais menores.
+2. **Processamento assíncrono (jobs em segundo plano):** transformar endpoints
+   pesados (`/project-analyses`, `/qa-runs`) em tarefas assíncronas (`202` +
+   status/progresso por polling) para evitar timeouts HTTP em execuções longas.
+3. **Execução multi-stack e ambientes gerenciados:** estender
+   `CommandExecutionPolicy` e `VerificationPlanner` para outras linguagens
+   (`mvn test`, `gradle test`, `npm test`, `dotnet test`, `mix test`, `rspec`)
+   e suportar ambientes `pyenv`/Poetry/Conda além de `.venv`/`venv` na raiz.
+4. **Cobertura multi-linguagem além da auditoria de suíte:** levar o cruzamento
+   testes × unidades/rotas, `TestDesigner`, `AutomationEngineer` e regras do
+   `SecurityTester` (hoje restritos a AST Python) para Java, C#, JS/TS, Elixir e
+   Ruby.
+5. **Isolamento real das execuções:** rodar comandos aprovados em containers ou
+   namespaces isolados (além de `setrlimit`) para bloquear alterações no
+   repositório e acessos indevidos de rede/disco durante testes.
+6. **Perfis, calibração e provedores remotos:** calibrar empiricamente os
+   perfis `medio` e `grande` (benchmark entre modelos) e implementar os
+   adaptadores remotos (Gemini, Anthropic, OpenAI) sobre `LLMProvider`.
+7. **Interface CLI para o operador:** criar uma CLI dedicada que guie fluxos
+   compostos (aprovação interativa de `EXR-*`, acompanhamento de chunks e
+   sugestão automática do `ProjectAnalyst` quando o gate for `INCONCLUSIVE`).
+8. **Autenticação e concorrência de persistência:** substituir identificação em
+   texto livre e token único (`APPROVAL_TOKEN`) por autenticação por usuário e
+   avaliar PostgreSQL caso haja uso compartilhado concorrente.
+
 ## Licença
 
 Distribuído sob a licença MIT. Veja [LICENSE](LICENSE).

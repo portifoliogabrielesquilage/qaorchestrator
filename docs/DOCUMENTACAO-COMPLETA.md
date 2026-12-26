@@ -1,9 +1,9 @@
 # QA Agent Ecosystem — Documentação Completa Consolidada
 
 **Versão do aplicativo:** `0.1.0`  
-**Data de consolidação:** 19/12/2026  
-**Commit de referência:** `2c36173` (`2026-12-18 22:55:00 -0300`)  
-**Status geral:** Fases 1 a 8 concluídas · **257 testes automatizados coletados** (`pytest --collect-only -q`)
+**Última atualização:** 26/12/2026  
+**Commit de referência:** `3dc5605`  
+**Status geral:** Fases 1 a 9 concluídas (projeto em desenvolvimento ativo — Fase 10 e provedores remotos pendentes) · **283 testes automatizados** (`pytest -q`)
 
 > **Sobre este documento**  
 > Este arquivo compila e reconcilia todos os 16 documentos Markdown de `docs/` (`README.md` e `01` a `15`) com o histórico completo de commits do repositório Git (`0de90e4` → `2c36173`) e com o estado verificável do código (`app/core/config.py`, `app/storage/audit_store.py`, rotas FastAPI e suíte de testes).  
@@ -29,7 +29,7 @@
 8. [Fase 6 — Automation Engineer](#8-fase-6--automation-engineer)
 9. [Fase 7 — Bug Investigator e Security Tester (7b)](#9-fase-7--bug-investigator-e-security-tester-7b)
 10. [Fase 8 — QA Reviewer](#10-fase-8--qa-reviewer)
-11. [Agente de Análise do Projeto — Project Analyst](#11-agente-de-análise-do-projeto--project-analyst-em-construção)
+11. [Agente de Análise do Projeto — Project Analyst](#11-agente-de-análise-do-projeto--project-analyst-concluído)
 12. [Referência de API, Configuração e Operação Local](#12-referência-de-api-configuração-e-operação-local)
 13. [Histórico de Commits, Evolução e Reconciliação](#13-histórico-de-commits-evolução-e-reconciliação)
 
@@ -688,7 +688,7 @@ ollama pull qwen3:4b-instruct
 python -m app.main                  # usa API_HOST e API_PORT do .env (padrão 127.0.0.1:8000)
 # ou em desenvolvimento:
 uvicorn app.main:app --host 127.0.0.1 --port 8002 --reload
-pytest -q                           # suíte offline (257 testes)
+pytest -q                           # suíte offline (283 testes)
 ```
 
 > **Observação sobre portas:** a porta `8000` estava ocupada por outra aplicação durante validações locais; por isso os exemplos operacionais usam `8002` (padrão de `API_PORT` continua `8000`).

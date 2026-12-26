@@ -227,7 +227,7 @@ Conferidas contra o código no commit `2c36173`:
 ## 9. Fora do escopo deste plano
 
 Estes temas surgiram junto com o plano, mas têm vida própria e são tratados fora dele:
-- **Execução assíncrona (jobs em background / polling)** e **orquestração multiagente (LangGraph)** pertencem à **Fase 9** (ver `DOCUMENTACAO-COMPLETA.md`, Seções 4.1 e 4.4).
+- **Orquestração multiagente (LangGraph)** já foi implementada na **Fase 9** (`app/orchestration/graph.py`); eventual **execução assíncrona via jobs em background / polling** segue fora deste plano (ver `DOCUMENTACAO-COMPLETA.md`, Seções 4.1 e 4.4).
 - **Fallback entre providers:** só depois dos adaptadores remotos, e nunca de local para remoto sem `ALLOW_REMOTE_LLM=true`.
 - **Benchmark comparativo** entre modelos, usando os casos reais do `eclipsee_backend` (bug do `decode("latin-1")`, achados de segurança, `AP-66280bff1023`, `TD-9813e8bef1c7`): fica no passo 6 deste plano.
 

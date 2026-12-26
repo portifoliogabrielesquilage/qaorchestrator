@@ -50,7 +50,7 @@ Construir um ecossistema local de agentes especializados em **Quality Assurance 
 - **Modelo recomendado e padrão:** `qwen3:4b-instruct` (`OLLAMA_THINK=false`).
 - **Python / dependências base** (`requirements.txt`): `fastapi`, `uvicorn[standard]`, `httpx`, `pydantic`, `pydantic-settings`, `pytest`, `pytest-asyncio`. Versões testadas fixadas em `requirements.lock`.
 
-### 1.3 Resumo do que está implementado (Fases 1 a 8)
+### 1.3 Resumo do que está implementado (Fases 1 a 9)
 
 | Área | Identificadores | Status |
 |---|---|---|
@@ -85,16 +85,17 @@ Construir um ecossistema local de agentes especializados em **Quality Assurance 
 
 ### 1.5 Estado atual e próximos passos (passagem de trabalho, 19/12/2026)
 
-**Onde está o código:** tudo na `main` (último commit de código: `772c755`). Os branches `adaptacao-modelos-locais` e `adaptacao-etapa-2` já foram incorporados por merge direto e podem ser apagados. Repositório só local (sem remoto). Suíte: `.venv/bin/pytest -q` (258 testes, sem Ollama).
+**Onde está o código:** tudo na `main` (commit `0990039` com Fase 9, `.venv` alvo, `BugInvestigator` integrado e auditoria multi-linguagem). Repositório sincronizado com `origin/main`. Suíte: `.venv/bin/pytest -q` (283 testes, sem Ollama).
 
-**Concluído nesta sessão:** documentação consolidada; adaptação a modelos locais — etapa 1 (interface `LLMProvider`, `/no_think` só no provedor, fila de chamadas) e etapa 2 (redação no envio, auditoria `llm_call`, `request_id` em todos os eventos, campo `llm` nos registros); imports automáticos de `unittest.mock`; inventário pelo Git (respeita `.gitignore`, ignora repositórios aninhados); Project Analyst incremento 1.
+**Concluído até aqui (Fases 1 a 9):** API FastAPI, `QAAnalyst`, `RepositoryInspector` (sem limite fixo de 200 arquivos, detecção de Python/Java/C#/JS/TS/Elixir/Ruby), execução controlada com `.venv` do projeto alvo, `QAOrchestrator` em grafo **LangGraph** (`app/orchestration/graph.py`) com `QualityGateEvaluator` (`qg-2`) e acionamento automático do `BugInvestigator` em `FAIL`, `TestDesigner`, `AutomationEngineer`, `SecurityTester`, `QAReviewer`, `ProjectAnalyst` (incrementos 1, 2 e 3 + auditoria multi-linguagem) e perfis por modelo (`LLM_PROFILE`).
 
 **Próximo, em ordem (decidido pelo usuário):**
 1. ~~Project Analyst — incremento 2: síntese final~~ — **concluído em 23/12/2026** (Seção 11.3).
 2. ~~Project Analyst — incremento 3: auditoria da suíte de testes existente~~ — **concluído em 23/12/2026** (Seção 11.4). 
 3. ~~Adaptação a modelos locais — etapa 3: perfis por modelo~~ — **concluída em 23/12/2026** (Seção 12.5).
-4. Etapa 4: calibração com 2 ou 3 modelos locais, incluindo o Project Analyst no benchmark (a proporção de constatações verificadas é a medida) — **adiada, não bloqueia a Fase 9**.
-5. **Próximo:** Fase 9, orquestração multiagente e jobs em segundo plano. O LangGraph será utilizado para o fluxo com estado compartilhado; provedores remotos (Gemini primeiro) ficam para depois.
+4. Etapa 4: calibração com 2 ou 3 modelos locais, incluindo o Project Analyst no benchmark (a proporção de constatações verificadas é a medida) — **adiada**.
+5. ~~Fase 9: orquestração multiagente com LangGraph~~ — **concluída em 23/12/2026** (`app/orchestration/graph.py` e integração automática do `BugInvestigator` no `QualityGateEvaluator`).
+6. **Próximo:** Fase 10 (memória semântica e integrações) e provedores remotos de modelo (Gemini primeiro, Seção 4.3).
 
 **Como o usuário trabalha (respeitar):**
 - Responder em português brasileiro. Avançar aos poucos: cada etapa é testada pelo usuário com o modelo real antes do commit; não empurrar a próxima etapa enquanto a atual está em teste.
@@ -194,9 +195,9 @@ Transversal: AuditLog (memória + log JSON + SQLite), Metrics (/metrics), Settin
 - **Classes:** `AuditStore`, `QARunStore(AuditStore)`, `TestDesignStore(AuditStore)`, `AutomationProposalStore(TestDesignStore)`, `BugInvestigationStore(AuditStore)`, `SecurityScanStore(TestDesignStore)`, `ReviewStore(AuditStore)`.
 - **Tabelas:** `audit_events`, `execution_requests`, `evidences`, `qa_runs`, `qa_run_steps`, `test_designs`, `automation_proposals`, `bug_investigations`, `security_scans`, `reviews`.
 
-### 2.4 Arquitetura futura — Planejado
+### 2.4 Orquestração e arquitetura futura
 
-LangGraph será adotado na Fase 9, quando o sistema passar a ter fluxo multiagente com estado compartilhado e interdependência real entre agentes. A Fase 10 prevê memória semântica (ChromaDB) e integrações (GitHub, CI/CD).
+O fluxo principal do `QAOrchestrator` já roda sobre **LangGraph** (`app/orchestration/graph.py`, `StateGraph(QAOrchestrationState)`) mantendo checkpoints atômicos em SQLite e integrando o `BugInvestigator` quando o Quality Gate retorna `FAIL`. A Fase 10 prevê memória semântica (ChromaDB) e integrações externas (GitHub, CI/CD).
 
 ---
 
@@ -278,14 +279,13 @@ O sistema pode analisar contexto, planejar tarefas e produzir recomendações. A
 | Security Tester | Regras determinísticas encontram, IA apenas faz triagem; casos gerados por modelos fixos |
 | QA Reviewer | Regras determinísticas decidem; modelo apenas eleva `aprovado → ajustar` ou aponta contradição com prova obrigatória; originais intactos |
 | Fluxo principal (15/12/2026) | **Agentes não executam os testes do projeto analisado:** o fluxo principal é análise → Test Designer → Automation Engineer (execução das Fases 3 e 4 usa o Python do orquestrador e falha em projetos com dependências próprias; código permanece fora do fluxo principal) |
-| Integração entre agentes (15/12/2026) | Cada agente é independente, com endpoint, saída estruturada e IDs próprios (`RUN-`, `EXR-`, `EV-`, `TD-`, `TC-`, `AP-`, `BI-`, `SS-`, `SF-`, `RV-`). Encadeamento automático fica para a Fase 9 |
+| Integração entre agentes (atualizado na Fase 9) | Cada agente tem endpoint, saída estruturada e IDs próprios (`RUN-`, `EXR-`, `EV-`, `TD-`, `TC-`, `AP-`, `BI-`, `SS-`, `SF-`, `RV-`, `PA-`). Na orquestração LangGraph, o `QAOrchestrator` já encadeia `QAAnalyst`, `CommandExecutor`, `QualityGateEvaluator` e aciona o `BugInvestigator` automaticamente em caso de `FAIL` |
 | Memória semântica | Posterior (Fase 10), se houver caso de uso |
 | Público e forma de uso (18/12/2026) | QA com noção de terminal; ferramenta **individual e local** primeiro. CLI é a primeira interface prevista; tarefas assíncronas no backend são a base de qualquer interface. Login multiusuário não é necessário agora |
 | Ordem modelo local × provedores remotos (16/12 e 19/12/2026) | Concluir primeiro todo o escopo (incluindo a orquestração) com modelo local via Ollama; provedores remotos só depois (Seção 4.3). **Antes da Fase 9**, tornar o lado local adaptável a modelos mais fortes e mais fracos (perfis por modelo) |
 
 ### 4.2 Decisões adiadas
 
-- **LangGraph:** avaliar na Fase 9 (múltiplos agentes com estado compartilhado).
 - **PostgreSQL:** se houver necessidade de concorrência ou centralização.
 - **ChromaDB:** quando houver dados e casos reais de busca semântica.
 - **Interface web:** fora do escopo inicial (CLI vem antes).
@@ -568,10 +568,10 @@ Regras em `app/review/reports.py` (nova versão `BI-…` ou `SS-…`; achados de
 
 ---
 
-## 11. Agente de Análise do Projeto — Project Analyst (`Em construção`)
+## 11. Agente de Análise do Projeto — Project Analyst (`Concluído`)
 
 - **Objetivo:** o modelo lê o projeto (ou um escopo de pastas e arquivos) e detecta linguagens, frameworks, dependências, configuração, componentes, testes, documentação e riscos; o sistema confere a prova de cada afirmação. Decisões do usuário (19/12/2026): **o modelo faz as detecções** (funciona em qualquer linguagem) e **o sistema confere a prova** (pensando também em quem usa modelos locais mais robustos).
-- **Estado:** incrementos 1, 2 e 3 concluídos e validados (23/12/2026). A etapa 3 da adaptação a modelos locais (perfis por modelo) também foi concluída; a calibração da etapa 4 está adiada. Próximo trabalho: Fase 9.
+- **Estado:** incrementos 1, 2 e 3 concluídos e validados (23/12/2026), com auditoria determinística de suíte estendida para Java, C#, JavaScript/TypeScript, Elixir e Ruby além de Python. A etapa 3 da adaptação a modelos locais (perfis por modelo) e a Fase 9 (LangGraph) também foram concluídas; a calibração da etapa 4 segue adiada. Próximo trabalho: Fase 10 e provedores remotos.
 
 ### 11.1 Incremento 1 — leitura, detecção por pedaço e conferência (`Concluído`)
 
@@ -825,7 +825,7 @@ Os limites de cada agente continuam no próprio agente, calibrados para o `qwen3
 | 24 | `44518b2` | `2026-12-23` | Lucas | **Síntese estruturada (padrão)**: itens com frase e citações restritas aos IDs verificados por JSON Schema; o sistema monta o texto e escreve "Limites" e as seções sem constatações; riscos ordenados e repetidos descartados; `SynthesisLimits.structured` alterna com o texto livre. Validado em `PA-87fb5c92a936`: 0 avisos, 0 frases sem citação, 5,7 min. Incremento 2 concluído. *(267 testes)* | `main` |
 | 25 | `7c73258` | `2026-12-23` | Lucas | **Project Analyst, incremento 3 — auditoria da suíte de testes existente**: `suite_audit.py` (regras do QA Reviewer em testes existentes, rota inexistente, testes pulados, arquivos sem teste; cruzamento testes × unidades), constatações `source: "regra"`, `audit_tests` no `POST /project-analyses`, seção no relatório e na síntese. Validado em `PA-43750bcd915c`. *(268 testes)* | `main` |
 | 26 | `67d6720` | `2026-12-23` | Lucas | **Adaptação a modelos locais, etapa 3: perfis por modelo**: `profiles.py` (`pequeno`, `medio`, `grande`), `LLM_PROFILE=auto` pelo `/api/show` do Ollama, fator de saída na guarda, `num_ctx` e timeout no Ollama, limites de entrada e de lote escalados nos agentes; `pequeno` reproduz os valores anteriores. `/health` com `llm_profile`. *(277 testes)* | `main` |
-| 27 | _este commit_ | `2026-12-23` | Lucas | **LangGraph, `.venv` alvo, Bug Investigator integrado e auditoria multi-linguagem**: corrige `StateGraph(QAOrchestrationState)` + `ainvoke` em `graph.py`/`orchestrator.py`; `CommandExecutionPolicy` prefere `.venv`/`venv` do repositório alvo; `_step_evaluating_gate` aciona `BugInvestigator` automaticamente em `FAIL` enviando `stdout`/`stderr` (`include_bug_investigation`, coluna `bug_investigation` em `qa_runs`); remove limite padrão de 200 arquivos no `RepositoryInspector`; amplia `suite_audit.py` e `_looks_like_test` para Java, C#, JS/TS, Elixir e Ruby. *(283 testes)* | `main` |
+| 27 | `0990039` | `2026-12-23` | Lucas | **Fase 9 — LangGraph, `.venv` alvo, Bug Investigator integrado e auditoria multi-linguagem**: corrige `StateGraph(QAOrchestrationState)` + `ainvoke` em `graph.py`/`orchestrator.py`; `CommandExecutionPolicy` prefere `.venv`/`venv` do repositório alvo; `_step_evaluating_gate` aciona `BugInvestigator` automaticamente em `FAIL` enviando `stdout`/`stderr` (`include_bug_investigation`, coluna `bug_investigation` em `qa_runs`); remove limite padrão de 200 arquivos no `RepositoryInspector`; amplia `suite_audit.py` e `_looks_like_test` para Java, C#, JS/TS, Elixir e Ruby. *(283 testes)* | `main` |
 
 ### 13.2 Marcos cronológicos pré-commit inicial (conforme `docs/08-changelog.md`)
 

@@ -37,7 +37,8 @@ def build_approval_service(inspector: RepositoryInspector) -> ApprovalService:
             max_cpu_seconds=settings.EXECUTION_MAX_CPU_SECONDS,
             max_file_size_mb=settings.EXECUTION_MAX_FILE_SIZE_MB,
             max_concurrency=settings.EXECUTION_MAX_CONCURRENCY,
-        )
+        ),
+        sandbox_mode=settings.EXECUTION_SANDBOX_MODE,
     )
     return ApprovalService(
         store=store,

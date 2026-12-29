@@ -3,12 +3,23 @@
 import uuid
 from typing import Any, Literal
 
-from fastapi import APIRouter, HTTPException, Response, status
+from fastapi import APIRouter, Header, HTTPException, Response, status
 from fastapi.responses import PlainTextResponse
 from pydantic import BaseModel, Field, model_validator
 
+from app.api import executions
+from app.api.executions import ApprovalDecision, _require_approval_token
+from app.automation.apply import (
+    ProposalConflictError,
+    ProposalEmptyError,
+    apply_proposal_to_repository,
+    validate_proposal_in_sandbox,
+)
 from app.automation.service import AutomationService, DesignNotFoundError, EngineerUnavailableError
+from app.core.audit import audit_log
 from app.core.metrics import metrics
+from app.execution.executor import ExecutorBusyError
+from app.execution.policy import CommandNotAllowedError, ToolUnavailableError
 from app.repositories.inspector import RepositoryAccessError
 
 router = APIRouter(tags=["automation engineer"])
@@ -93,3 +104,59 @@ async def get_automation_diff(proposal_id: str) -> PlainTextResponse:
         media_type="text/x-diff; charset=utf-8",
         headers={"Content-Disposition": f'inline; filename="{proposal_id}.diff"'},
     )
+
+
+@router.post("/automation-proposals/{proposal_id}/validate-sandbox")
+async def validate_automation_in_sandbox(proposal_id: str, response: Response) -> dict[str, Any]:
+    request_id = str(uuid.uuid4())
+    response.headers["X-Request-ID"] = request_id
+    proposal = _service().store.get_proposal(proposal_id)
+    if proposal is None:
+        raise HTTPException(status_code=404, detail="Proposta não encontrada.")
+    approvals = executions.approval_service
+    if approvals is None:
+        raise HTTPException(status_code=503, detail="Serviço de execução não inicializado.")
+    try:
+        return await validate_proposal_in_sandbox(
+            proposal,
+            _service().inspector,
+            approvals.policy,
+            approvals.executor,
+            request_id,
+        )
+    except RepositoryAccessError as error:
+        raise HTTPException(status_code=403, detail=str(error)) from error
+    except (ProposalEmptyError, ProposalConflictError) as error:
+        raise HTTPException(status_code=409, detail=str(error)) from error
+    except (CommandNotAllowedError, ToolUnavailableError) as error:
+        raise HTTPException(status_code=400, detail=str(error)) from error
+    except ExecutorBusyError as error:
+        raise HTTPException(status_code=429, detail=str(error)) from error
+
+
+@router.post("/automation-proposals/{proposal_id}/apply")
+async def apply_automation_proposal(
+    proposal_id: str,
+    body: ApprovalDecision,
+    response: Response,
+    x_approval_token: str | None = Header(default=None),
+) -> dict[str, Any]:
+    request_id = str(uuid.uuid4())
+    response.headers["X-Request-ID"] = request_id
+    _require_approval_token(x_approval_token)
+    proposal = _service().store.get_proposal(proposal_id)
+    if proposal is None:
+        raise HTTPException(status_code=404, detail="Proposta não encontrada.")
+    try:
+        return apply_proposal_to_repository(
+            proposal,
+            _service().inspector,
+            decided_by=body.decided_by,
+            note=body.note,
+            request_id=request_id,
+            audit=audit_log,
+        )
+    except RepositoryAccessError as error:
+        raise HTTPException(status_code=403, detail=str(error)) from error
+    except (ProposalEmptyError, ProposalConflictError) as error:
+        raise HTTPException(status_code=409, detail=str(error)) from error

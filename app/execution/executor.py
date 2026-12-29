@@ -16,6 +16,7 @@ from time import perf_counter
 from typing import Any
 
 from app.execution.policy import ValidatedCommand
+from app.execution.runtime import build_podman_argv, detect_runtime, podman_available
 from app.repositories.inspector import RepositoryInspector
 
 
@@ -120,8 +121,13 @@ async def _read_capped(stream: asyncio.StreamReader, limit: int) -> tuple[bytes,
 
 
 class CommandExecutor:
-    def __init__(self, limits: ExecutionLimits | None = None) -> None:
+    def __init__(
+        self,
+        limits: ExecutionLimits | None = None,
+        sandbox_mode: str = "local",
+    ) -> None:
         self.limits = limits or ExecutionLimits()
+        self.sandbox_mode = (sandbox_mode or "local").strip().lower()
         self._running = 0
 
     @property
@@ -209,15 +215,19 @@ class CommandExecutor:
             Path(sandbox_home).mkdir(parents=True, exist_ok=True)
             _prepare_sandbox_workspace(command.cwd, sandbox_work)
             before = _snapshot(sandbox_work)
+            env = self._environment(sandbox_home, command)
+            argv, sandbox_backend, runtime_spec = self._resolve_execution_backend(
+                command, sandbox_work, sandbox_home, env
+            )
             process = await asyncio.create_subprocess_exec(
-                *command.argv,
+                *argv,
                 cwd=sandbox_work,
-                env=self._environment(sandbox_home, command),
+                env=env,
                 stdin=asyncio.subprocess.DEVNULL,
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,
                 start_new_session=True,
-                preexec_fn=self._apply_resource_limits,
+                preexec_fn=self._apply_resource_limits if sandbox_backend == "local" else None,
             )
             assert process.stdout is not None and process.stderr is not None
             readers = asyncio.gather(
@@ -256,6 +266,8 @@ class CommandExecutor:
             "argv": list(command.argv),
             "cwd": str(command.cwd),
             "sandbox_isolated": True,
+            "sandbox_backend": sandbox_backend,
+            "sandbox_runtime": runtime_spec.as_dict() if runtime_spec else None,
             "exit_code": None if timed_out else process.returncode,
             "timed_out": timed_out,
             "duration_seconds": round(duration, 3),
@@ -272,6 +284,29 @@ class CommandExecutor:
             "repository_changes": changes[:50],
             "limits": asdict(limits),
         }
+
+    def _resolve_execution_backend(
+        self,
+        command: ValidatedCommand,
+        sandbox_work: Path,
+        sandbox_home: str,
+        env: dict[str, str],
+    ) -> tuple[tuple[str, ...], str, Any]:
+        if self.sandbox_mode in {"podman", "auto"} and podman_available():
+            spec = detect_runtime(command.cwd)
+            if spec is not None and (
+                self.sandbox_mode == "podman" or "VIRTUAL_ENV" not in env
+            ):
+                podman_argv = build_podman_argv(
+                    spec,
+                    command,
+                    sandbox_work,
+                    sandbox_home,
+                    max_memory_mb=self.limits.max_memory_mb,
+                    env=env,
+                )
+                return podman_argv, "podman", spec
+        return command.argv, "local", None
 
     @staticmethod
     def _kill_group(pid: int) -> None:

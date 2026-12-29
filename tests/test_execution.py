@@ -219,6 +219,58 @@ async def test_executor_sets_language_sandbox_env(tmp_path: Path) -> None:
     assert ".npm" in evidence["stdout"]
 
 
+def test_detect_runtime_identifies_manifest_versions(tmp_path: Path) -> None:
+    from app.execution.runtime import detect_runtime
+
+    java_dir = tmp_path / "java_app"
+    java_dir.mkdir()
+    (java_dir / "pom.xml").write_text("<project><properties><java.version>21</java.version></properties></project>", encoding="utf-8")
+    java_spec = detect_runtime(java_dir)
+    assert java_spec is not None and java_spec.image == "maven:3.9-eclipse-temurin-21"
+
+    py_dir = tmp_path / "py_app"
+    py_dir.mkdir()
+    (py_dir / ".python-version").write_text("3.12.9\n", encoding="utf-8")
+    py_spec = detect_runtime(py_dir)
+    assert py_spec is not None and py_spec.image == "python:3.12-slim"
+
+    node_dir = tmp_path / "node_app"
+    node_dir.mkdir()
+    (node_dir / "package.json").write_text('{"engines":{"node":">=20"}}', encoding="utf-8")
+    node_spec = detect_runtime(node_dir)
+    assert node_spec is not None and node_spec.image == "node:20-slim"
+
+
+@pytest.mark.asyncio
+async def test_executor_uses_podman_when_configured(tmp_path: Path) -> None:
+    from unittest.mock import AsyncMock, MagicMock, patch
+
+    (tmp_path / "pom.xml").write_text("<project><properties><java.version>17</java.version></properties></project>", encoding="utf-8")
+    fake_proc = MagicMock()
+    fake_proc.pid = 99999
+    fake_proc.returncode = 0
+    fake_proc.stdout = AsyncMock()
+    fake_proc.stderr = AsyncMock()
+    fake_proc.stdout.read = AsyncMock(side_effect=[b"podman ok\n", b""])
+    fake_proc.stderr.read = AsyncMock(side_effect=[b"", b""])
+    fake_proc.wait = AsyncMock(return_value=0)
+
+    with (
+        patch("app.execution.executor.podman_available", return_value=True),
+        patch("asyncio.create_subprocess_exec", new_callable=AsyncMock, return_value=fake_proc) as spawn,
+    ):
+        evidence = await CommandExecutor(sandbox_mode="podman").run(
+            python_command("print('x')", tmp_path), "EXR-pod"
+        )
+
+    called_argv = spawn.call_args.args
+    assert called_argv[0] == "podman"
+    assert "maven:3.9-eclipse-temurin-17" in called_argv
+    assert "--network=none" in called_argv
+    assert evidence["sandbox_backend"] == "podman"
+    assert evidence["sandbox_runtime"]["image"] == "maven:3.9-eclipse-temurin-17"
+
+
 @pytest.mark.asyncio
 async def test_executor_applies_memory_limit(tmp_path: Path) -> None:
     executor = CommandExecutor(ExecutionLimits(max_memory_mb=256))

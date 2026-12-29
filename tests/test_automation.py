@@ -548,3 +548,62 @@ def test_unknown_names_still_rejected_when_not_fixable() -> None:
             gen("def test_case():\n    assert normalize_text('a')"), CASE, PACKAGES, "pytest",
             unit_import="from pkg.core import soma",
         )
+
+
+@pytest.mark.asyncio
+async def test_validate_in_sandbox_and_controlled_apply_on_repo(repo: Path) -> None:
+    async with client() as c:
+        design = await make_design(c, repo)
+        with (
+            patch("app.core.llm.llm_provider.health_check", new_callable=AsyncMock) as check,
+            patch("app.core.llm.llm_provider.chat", new_callable=AsyncMock) as chat,
+        ):
+            check.return_value = True
+            chat.return_value = gen(
+                "def test_case():\n    assert soma(2, 3) == 5",
+                ["from pkg.core import soma"],
+            )
+            proposal = (
+                await c.post(
+                    "/automation-proposals",
+                    json={"design_id": design["id"], "case_ids": [design["cases"][0]["id"]], "requested_by": "ana"},
+                )
+            ).json()
+
+        target_rel = next(f["path"] for f in proposal["files"] if not f["path"].endswith("__init__.py"))
+        target = repo / target_rel
+        assert not target.exists()
+
+        # 1. Valida no sandbox sem modificar o repositório original.
+        sandbox_res = await c.post(f"/automation-proposals/{proposal['id']}/validate-sandbox")
+        assert sandbox_res.status_code == 200, sandbox_res.text
+        sandbox_body = sandbox_res.json()
+        assert sandbox_body["applied_in_sandbox"] is True
+        assert sandbox_body["passed"] is True
+        assert not target.exists()
+
+        # 2. Aplicar no repositório original exige token de aprovação.
+        denied = await c.post(
+            f"/automation-proposals/{proposal['id']}/apply",
+            json={"decided_by": "humano"},
+        )
+        assert denied.status_code == 403
+        assert not target.exists()
+
+        # 3. Com token válido e revisão, aplica no repositório original.
+        applied = await c.post(
+            f"/automation-proposals/{proposal['id']}/apply",
+            json={"decided_by": "humano", "note": "revisado e aprovado"},
+            headers={"X-Approval-Token": "test-approval-token"},
+        )
+        assert applied.status_code == 200, applied.text
+        assert applied.json()["applied"] is True
+        assert target.exists()
+
+        # 4. Segunda tentativa falha com 409 (arquivo já existe).
+        conflict = await c.post(
+            f"/automation-proposals/{proposal['id']}/apply",
+            json={"decided_by": "humano"},
+            headers={"X-Approval-Token": "test-approval-token"},
+        )
+        assert conflict.status_code == 409

@@ -70,12 +70,14 @@ CREATE TABLE IF NOT EXISTS evidences (
     repository_modified INTEGER NOT NULL,
     repository_changes TEXT NOT NULL,
     limits TEXT NOT NULL,
-    sandbox_isolated INTEGER NOT NULL DEFAULT 0
+    sandbox_isolated INTEGER NOT NULL DEFAULT 0,
+    sandbox_backend TEXT NOT NULL DEFAULT 'local',
+    sandbox_runtime TEXT
 );
 """
 
 _JSON_REQUEST_FIELDS = ("arguments", "argv")
-_JSON_EVIDENCE_FIELDS = ("argv", "repository_changes", "limits")
+_JSON_EVIDENCE_FIELDS = ("argv", "repository_changes", "limits", "sandbox_runtime")
 _BOOL_EVIDENCE_FIELDS = (
     "timed_out",
     "stdout_truncated",
@@ -95,6 +97,14 @@ class AuditStore:
             if "sandbox_isolated" not in cols:
                 connection.execute(
                     "ALTER TABLE evidences ADD COLUMN sandbox_isolated INTEGER NOT NULL DEFAULT 0"
+                )
+            if "sandbox_backend" not in cols:
+                connection.execute(
+                    "ALTER TABLE evidences ADD COLUMN sandbox_backend TEXT NOT NULL DEFAULT 'local'"
+                )
+            if "sandbox_runtime" not in cols:
+                connection.execute(
+                    "ALTER TABLE evidences ADD COLUMN sandbox_runtime TEXT"
                 )
 
     @contextmanager

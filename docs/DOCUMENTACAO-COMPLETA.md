@@ -3,7 +3,7 @@
 **Versão do aplicativo:** `0.1.0`  
 **Última atualização:** 29/12/2026  
 **Commit de referência:** `4f1ec67`  
-**Status geral:** Fases 1 a 9 concluídas (projeto em desenvolvimento ativo — Fase 10, Fase 11 e provedores remotos pendentes) · **286 testes automatizados** (`pytest -q`)
+**Status geral:** Fases 1 a 9 concluídas (projeto em desenvolvimento ativo — Fase 10, Fase 11 e provedores remotos pendentes) · **289 testes automatizados** (`pytest -q`)
 
 > **Sobre este documento**  
 > Este arquivo compila e reconcilia todos os 16 documentos Markdown de `docs/` (`README.md` e `01` a `15`) com o histórico completo de commits do repositório Git (`0de90e4` → `2c36173`) e com o estado verificável do código (`app/core/config.py`, `app/storage/audit_store.py`, rotas FastAPI e suíte de testes).  
@@ -66,7 +66,7 @@ Construir um ecossistema local de agentes especializados em **Quality Assurance 
 | `QAReviewer` (revisão de `AP-`, `TD-`, `BI-`, `SS-`, provas) | `RV-…` | Implementado e validado |
 | `ProjectAnalyst` (análise do projeto ou de um escopo, com prova conferida e síntese final) | `PA-…`, `F-…` | Incrementos 1, 2 e 3 implementados e validados (23/12/2026) |
 | Persistência SQLite (`data/qa_orchestrator.db`) | 11 tabelas | Implementado |
-| Suíte automatizada (independente do Ollama) | **286 testes** (`testpaths = tests`) | Coletada e validada nas fases |
+| Suíte automatizada (independente do Ollama) | **289 testes** (`testpaths = tests`) | Coletada e validada nas fases |
 
 ### 1.4 Pendências e limitações conhecidas
 
@@ -720,6 +720,7 @@ pytest -q                           # suíte offline (283 testes)
 | `EXECUTION_MAX_CPU_SECONDS` | `300` | `RLIMIT_CPU` |
 | `EXECUTION_MAX_FILE_SIZE_MB` | `50` | `RLIMIT_FSIZE` |
 | `EXECUTION_MAX_CONCURRENCY` | `1` | Excedente retorna `429` |
+| `EXECUTION_SANDBOX_MODE` | `local` | Sandbox: `local` (cópia temporária + `setrlimit`), `podman` (container por runtime) ou `auto` |
 
 ### 12.3 Mapa completo de endpoints (46 rotas)
 
@@ -734,7 +735,7 @@ pytest -q                           # suíte offline (283 testes)
 | Evidências | `GET /evidences/{id}`, `POST /executions/analyze` | `EV-…` + `execution_facts` + citações |
 | Sessões QA | `POST /qa-runs`, `GET /qa-runs`, `GET /qa-runs/{id}`, `POST /qa-runs/{id}/advance`, `GET /qa-runs/{id}/report` | Aceita `security_scan_id`, `verifications`, `include_*_analysis`, `include_bug_investigation` |
 | Test Designer | `POST /test-designs`, `GET /test-designs`, `GET /test-designs/{id}`, `GET /test-designs/{id}/export?format=markdown\|json` | `generate: false`, `paths`, `max_units`, `mode: "batch"\|"per_type"` |
-| Automação | `POST /automation-proposals`, `GET /automation-proposals`, `GET /automation-proposals/{id}`, `GET /automation-proposals/{id}/diff` | `framework: "pytest"\|"playwright"`, `base_url`, `review_warnings` |
+| Automação | `POST /automation-proposals`, `GET /automation-proposals`, `GET /automation-proposals/{id}`, `GET /automation-proposals/{id}/diff`, `POST /automation-proposals/{id}/validate-sandbox`, `POST /automation-proposals/{id}/apply` | `framework: "pytest"\|"playwright"`, `validate-sandbox` testa no sandbox; `apply` exige `X-Approval-Token` |
 | Investigação | `POST /bug-investigations`, `GET /bug-investigations`, `GET /bug-investigations/{id}`, `GET /bug-investigations/{id}/report` | `422` sem campo de relato; `BI-…` |
 | Segurança | `POST /security-scans`, `GET /security-scans`, `GET /security-scans/{id}`, `GET /security-scans/{id}/report`, `POST /security-scans/{id}/findings/{fid}/dismiss` | `triage`, `max_triage`, `generate_cases`; `dismiss` exige token |
 | Revisão | `POST /reviews`, `GET /reviews`, `GET /reviews/{id}`, `GET /reviews/{id}/report`, `GET /reviews/{id}/diff` | `target_id` (`AP-`/`TD-`/`BI-`/`SS-`), `use_model`, `suggest_fixes` |
@@ -830,7 +831,7 @@ Os limites de cada agente continuam no próprio agente, calibrados para o `qwen3
 | 27 | `0990039` | `2026-12-23` | Lucas | **Fase 9 — LangGraph, `.venv` alvo, Bug Investigator integrado e auditoria multi-linguagem**: corrige `StateGraph(QAOrchestrationState)` + `ainvoke` em `graph.py`/`orchestrator.py`; `CommandExecutionPolicy` prefere `.venv`/`venv` do repositório alvo; `_step_evaluating_gate` aciona `BugInvestigator` automaticamente em `FAIL` enviando `stdout`/`stderr` (`include_bug_investigation`, coluna `bug_investigation` em `qa_runs`); remove limite padrão de 200 arquivos no `RepositoryInspector`; amplia `suite_audit.py` e `_looks_like_test` para Java, C#, JS/TS, Elixir e Ruby. *(283 testes)* | `main` |
 | 28 | `32fec3f` | `2026-12-26` | Lucas | **Documentação**: alinha `DOCUMENTACAO-COMPLETA.md` e `PLANO-MULTI-PROVIDER-LLM.md` ao estado pós-Fase 9. | `main` |
 | 29 | `4f1ec67` | `2026-12-26` | Lucas | **Documentação**: adiciona seção de **Pontos a melhorar** no `README.md`. | `main` |
-| 30 | _este commit_ | `2026-12-29` | Lucas | **Padrão `qwen3:8b`, temperatura baixa, pré-filtragem de logs, sandbox isolado por linguagem e revisão documental**: define `qwen3:8b` e `OLLAMA_TEMPERATURE=0.1`; `collector.py` prioriza falhas/tracebacks sobre warnings antes de truncar; `CommandExecutor` executa em cópia isolada (`sandbox_work`) com caches por stack (`sandbox_isolated` em `evidences`); reorganiza Fases 10 (UI Web + jobs) e 11 (memória/integrações) e alinha `README.md` e `DOCUMENTACAO-COMPLETA.md`. *(286 testes)* | `main` |
+| 30 | `76efb42` | `2026-12-29` | Lucas | **Padrão `qwen3:8b`, temperatura baixa, pré-filtragem de logs, sandbox isolado por linguagem e revisão documental**: define `qwen3:8b` e `OLLAMA_TEMPERATURE=0.1`; `collector.py` prioriza falhas/tracebacks sobre warnings antes de truncar; `CommandExecutor` executa em cópia isolada (`sandbox_work`) com caches por stack (`sandbox_isolated` em `evidences`); reorganiza Fases 10 (UI Web + jobs) e 11 (memória/integrações) e alinha `README.md` e `DOCUMENTACAO-COMPLETA.md`. *(286 testes)* | `main` |
 
 ### 13.2 Marcos cronológicos pré-commit inicial (conforme `docs/08-changelog.md`)
 

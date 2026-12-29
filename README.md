@@ -10,7 +10,7 @@ padrão utiliza o `qwen3:8b` (`OLLAMA_TEMPERATURE=0.1`), podendo ser ajustado
 para modelos menores como `qwen3:4b-instruct` em CPU com pouca memória. Nenhum
 código sai da sua máquina.
 
-> Status: **Fases 1 a 9 concluídas** (incluindo Bug Investigator, Security Tester, QA Reviewer, Project Analyst e orquestração LangGraph), com **286 testes automatizados** passando.
+> Status: **Fases 1 a 9 concluídas** (incluindo Bug Investigator, Security Tester, QA Reviewer, Project Analyst e orquestração LangGraph), com **289 testes automatizados** passando.
 > Projeto em desenvolvimento ativo.
 
 ---
@@ -116,7 +116,7 @@ Mais exemplos, incluindo Test Designer e Automation Engineer, estão em
 | Execução | `POST /executions/requests`, `…/{id}/approve\|reject\|run`, `GET /evidences/{id}` |
 | Sessões de QA | `POST /qa-runs`, `POST /qa-runs/{id}/advance`, `GET /qa-runs/{id}/report` |
 | Casos de teste | `POST /test-designs`, `GET /test-designs/{id}/export?format=markdown\|json` |
-| Automação | `POST /automation-proposals`, `GET /automation-proposals/{id}/diff` |
+| Automação | `POST /automation-proposals`, `GET /automation-proposals/{id}/diff`, `POST /automation-proposals/{id}/validate-sandbox`, `POST /automation-proposals/{id}/apply` |
 | Investigação | `POST /bug-investigations`, `GET /bug-investigations/{id}/report` |
 | Revisão | `POST /reviews`, `GET /reviews/{id}/report`, `GET /reviews/{id}/diff` |
 | Segurança | `POST /security-scans`, `GET /security-scans/{id}/report`, `POST /security-scans/{id}/findings/{fid}/dismiss` |

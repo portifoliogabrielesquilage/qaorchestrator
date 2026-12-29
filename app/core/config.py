@@ -41,6 +41,8 @@ class Settings(BaseSettings):
     EXECUTION_MAX_CPU_SECONDS: int = 300
     EXECUTION_MAX_FILE_SIZE_MB: int = 50
     EXECUTION_MAX_CONCURRENCY: int = 1
+    # Sandbox de execução: local (diretório temporário + setrlimit) | podman | auto
+    EXECUTION_SANDBOX_MODE: str = "local"
 
     model_config = SettingsConfigDict(
         env_file=".env",

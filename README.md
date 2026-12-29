@@ -161,6 +161,7 @@ A suíte usa um modelo simulado e um banco temporário, então roda sem Ollama.
 - [x] **7b**: Security Tester
 - [x] **8**: QA Reviewer
 - [x] **9**: orquestração multiagente (LangGraph) com interdependência entre agentes (incluindo acionamento automático do Bug Investigator em falhas)
+- [x] **9b**: Project Analyst (análise com prova conferida, síntese estruturada e auditoria de suíte multi-linguagem), `qwen3:8b` padrão (`OLLAMA_TEMPERATURE=0.1`), sandbox isolado por linguagem, detector de runtime Podman e validação/aplicação controlada de diffs (`validate-sandbox` / `apply`)
 - [ ] **10**: jobs assíncronos + interface web amigável
 - [ ] **11**: memória semântica e integrações (GitHub, CI/CD)
 - [ ] Suporte a outros provedores (Anthropic, OpenAI, Gemini) além do Ollama
@@ -198,12 +199,10 @@ está em [docs/DOCUMENTACAO-COMPLETA.md](docs/DOCUMENTACAO-COMPLETA.md).
    testes × unidades/rotas, `TestDesigner`, `AutomationEngineer` e regras do
    `SecurityTester` (hoje restritos a AST Python) para Java, C#, JS/TS, Elixir e
    Ruby.
-5. **Isolamento em containers Podman e aplicação controlada de diffs:** evoluir o
-   sandbox atual de processo/diretório temporário para containers Podman
-   efêmeros montados a partir do runtime detectado (`pom.xml`, `.python-version`,
-   `package.json`), permitindo validar testes gerados (`AP-*`) dentro do sandbox
-   e aplicar o `git apply` no repositório original apenas após revisão e comando
-   explícito do operador.
+5. **Execução em containers Podman para todas as stacks:** o detector de
+   runtime (`runtime.py`), o backend `podman` (`EXECUTION_SANDBOX_MODE`) e a
+   rotina `validate-sandbox` / `apply` já existem; falta automatizar o preparo
+   de dependências em cache dentro do container para projetos sem runtime local.
 6. **Perfis, calibração e provedores remotos:** calibrar empiricamente os
    perfis `medio` e `grande` (benchmark entre modelos) e implementar os
    adaptadores remotos (Gemini, Anthropic, OpenAI) sobre `LLMProvider`.

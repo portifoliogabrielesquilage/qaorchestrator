@@ -10,7 +10,7 @@ padrão utiliza o `qwen3:8b` (`OLLAMA_TEMPERATURE=0.1`), podendo ser ajustado
 para modelos menores como `qwen3:4b-instruct` em CPU com pouca memória. Nenhum
 código sai da sua máquina.
 
-> Status: **Fases 1 a 9 concluídas + jobs assíncronos da Fase 10** (incluindo Bug Investigator, Security Tester, QA Reviewer, Project Analyst e orquestração LangGraph), com **298 testes automatizados** passando.
+> Status: **Fases 1 a 9 concluídas + jobs assíncronos e CLI/TUI da Fase 10** (incluindo Bug Investigator, Security Tester, QA Reviewer, Project Analyst e orquestração LangGraph), com **306 testes automatizados** coletados.
 > Projeto em desenvolvimento ativo.
 
 ---
@@ -70,12 +70,29 @@ código ──► Test Designer ──► casos TC-… ──► humano escolhe 
 
 ## Começando
 
-**Pré-requisitos:** Python 3.11 ou superior e [Ollama](https://ollama.com)
-com o modelo baixado.
+**Pré-requisitos:** Python 3.11 ou superior e [Ollama](https://ollama.com).
+
+### Ollama e modelo padrão
+
+No Linux ou macOS, instale o Ollama com o instalador oficial e baixe o modelo
+usado por padrão pelo projeto (`qwen3:8b`):
 
 ```bash
-ollama pull qwen3:8b                # ou qwen3:4b-instruct em CPU com pouca RAM
+curl -fsSL https://ollama.com/install.sh | sh
+ollama pull qwen3:8b
+```
 
+Verifique se o serviço está disponível antes de iniciar a API:
+
+```bash
+ollama -v
+ollama list
+```
+
+Em máquinas com pouca memória, use `qwen3:4b-instruct` e configure
+`OLLAMA_MODEL=qwen3:4b-instruct` no `.env`.
+
+```bash
 python3 -m venv .venv
 source .venv/bin/activate
 pip install -r requirements.txt     # ou requirements.lock para o ambiente validado
@@ -84,6 +101,34 @@ python -m app.main
 ```
 
 A documentação interativa fica em `http://<API_HOST>:<API_PORT>/docs`.
+
+Em outro terminal, com o mesmo ambiente virtual ativado, inicie a TUI:
+
+```bash
+source .venv/bin/activate
+python -m app.cli --base-url http://127.0.0.1:8000 --token "$APPROVAL_TOKEN"
+```
+
+O comando sem subcomando abre a TUI. Para consultas rápidas em JSON, use:
+
+```bash
+python -m app.cli --base-url http://127.0.0.1:8000 status
+python -m app.cli --base-url http://127.0.0.1:8000 runs
+python -m app.cli --base-url http://127.0.0.1:8000 jobs
+```
+
+Na TUI, use `1` para o painel, `2` para sessões, `3` para aprovações, `4`
+para jobs com SSE ao vivo e `5` para relatórios. As ações de aprovação e
+aplicação de diffs usam o token informado em `--token` ou no campo da aba
+**Aprovações**. Pressione `r` para atualizar e `q` para sair.
+
+Se a porta 8000 estiver ocupada, suba a API em outra porta e informe a mesma
+URL ao CLI:
+
+```bash
+uvicorn app.main:app --host 127.0.0.1 --port 8002 --reload
+python -m app.cli --base-url http://127.0.0.1:8002 --token "$APPROVAL_TOKEN"
+```
 
 ### Exemplo: sessão de QA
 
@@ -107,6 +152,17 @@ curl -s http://127.0.0.1:8000/qa-runs/<RUN-id>/report
 Mais exemplos, incluindo Test Designer e Automation Engineer, estão em
 [docs/DOCUMENTACAO-COMPLETA.md](docs/DOCUMENTACAO-COMPLETA.md#124-exemplos-rápidos-de-uso-curl).
 
+### CLI com TUI (`Textual`)
+
+```bash
+python -m app.cli --base-url http://127.0.0.1:8002 --token "$APPROVAL_TOKEN" # abre a TUI
+python -m app.cli --base-url http://127.0.0.1:8002 status    # status rápido em JSON
+python -m app.cli --base-url http://127.0.0.1:8002 runs      # lista sessões QA
+python -m app.cli --base-url http://127.0.0.1:8002 jobs      # lista jobs assíncronos
+```
+
+Atalhos na TUI: `1` Painel · `2` Sessões QA · `3` Aprovações · `4` Jobs (SSE ao vivo) · `5` Relatórios (`PA-*`, `BI-*`, `SS-*`, `AP-*` com validação em sandbox e `apply`) · `r` Atualizar · `q` Sair.
+
 ## Endpoints principais
 
 | Área | Endpoints |
@@ -128,6 +184,7 @@ Mais exemplos, incluindo Test Designer e Automation Engineer, estão em
 app/
 ├── agents/          # QA Analyst, Test Designer, Automation Engineer, Bug Investigator, Security Tester, QA Reviewer
 ├── api/             # rotas FastAPI por domínio
+├── cli/             # CLI com TUI (Textual): painel, sessões, aprovações, jobs/SSE e relatórios
 ├── automation/      # validação estática (AST), montagem de arquivos e diffs
 ├── core/            # configuração, cliente Ollama, auditoria, métricas
 ├── execution/       # política de comandos, aprovações, executor isolado, evidências
@@ -163,7 +220,7 @@ A suíte usa um modelo simulado e um banco temporário, então roda sem Ollama.
 - [x] **8**: QA Reviewer
 - [x] **9**: orquestração multiagente (LangGraph) com interdependência entre agentes (incluindo acionamento automático do Bug Investigator em falhas)
 - [x] **9b**: Project Analyst (análise com prova conferida, síntese estruturada e auditoria de suíte multi-linguagem), `qwen3:8b` padrão (`OLLAMA_TEMPERATURE=0.1`), sandbox isolado por linguagem, backend Podman com preparo automático de dependências em cache e validação/aplicação controlada de diffs (`validate-sandbox` / `apply`)
-- [ ] **10**: jobs assíncronos (✅ concluído) + interface web amigável (próximo)
+- [ ] **10**: jobs assíncronos (✅) + CLI com TUI `Textual` (✅) + interface web fluida (stack em definição)
 - [ ] **11**: memória semântica e integrações (GitHub, CI/CD)
 - [ ] Suporte a outros provedores (Anthropic, OpenAI, Gemini) além do Ollama
 
@@ -189,9 +246,9 @@ está em [docs/DOCUMENTACAO-COMPLETA.md](docs/DOCUMENTACAO-COMPLETA.md).
    constatações e logs grandes, geração incremental por seção e recuperação
    resiliente de JSON truncado para reduzir latência e perda de qualidade em
    modelos locais menores.
-2. **Processamento assíncrono (jobs em segundo plano):** transformar endpoints
-   pesados (`/project-analyses`, `/qa-runs`) em tarefas assíncronas (`202` +
-   status/progresso por polling) para evitar timeouts HTTP em execuções longas.
+2. **Jobs assíncronos e observabilidade:** a camada de jobs, progresso, polling,
+   cancelamento e SSE já está implementada; faltam políticas de retry e métricas
+   operacionais mais completas para produção.
 3. **Execução multi-stack e ambientes gerenciados:** estender
    `CommandExecutionPolicy` e `VerificationPlanner` para outras linguagens
    (`mvn test`, `gradle test`, `npm test`, `dotnet test`, `mix test`, `rspec`)
@@ -209,9 +266,10 @@ está em [docs/DOCUMENTACAO-COMPLETA.md](docs/DOCUMENTACAO-COMPLETA.md).
 6. **Perfis, calibração e provedores remotos:** calibrar empiricamente os
    perfis `medio` e `grande` (benchmark entre modelos) e implementar os
    adaptadores remotos (Gemini, Anthropic, OpenAI) sobre `LLMProvider`.
-7. **Interface CLI para o operador:** criar uma CLI dedicada que guie fluxos
-   compostos (aprovação interativa de `EXR-*`, acompanhamento de chunks e
-   sugestão automática do `ProjectAnalyst` quando o gate for `INCONCLUSIVE`).
+7. **Interface CLI com TUI (`Textual`):** *(implementada — `python -m app.cli`)*
+   painel com status, lançamento assíncrono, aprovação interativa de `EXR-*`,
+   acompanhamento de jobs/chunks via SSE, sugestão do `ProjectAnalyst` em
+   `INCONCLUSIVE` e revisão/validação/aplicação de diffs `AP-*`.
 8. **Autenticação e concorrência de persistência:** substituir identificação em
    texto livre e token único (`APPROVAL_TOKEN`) por autenticação por usuário e
    avaliar PostgreSQL caso haja uso compartilhado concorrente.

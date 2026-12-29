@@ -2,8 +2,8 @@
 
 **Versão do aplicativo:** `0.1.0`  
 **Última atualização:** 29/12/2026  
-**Commit de referência:** `4f1ec67`  
-**Status geral:** Fases 1 a 9 concluídas + camada de jobs assíncronos da Fase 10 (UI web, Fase 11 e provedores remotos pendentes) · **298 testes automatizados** (`pytest -q`)
+**Commit de referência:** `8c1bcac` + alterações locais da CLI/TUI
+**Status geral:** Fases 1 a 9 concluídas + jobs assíncronos e CLI/TUI (`Textual`) da Fase 10 (interface web fluida, Fase 11 e provedores remotos pendentes) · **306 testes coletados** (`pytest --collect-only -q`)
 
 > **Sobre este documento**  
 > Este arquivo compila e reconcilia todos os 16 documentos Markdown de `docs/` (`README.md` e `01` a `15`) com o histórico completo de commits do repositório Git (`0de90e4` → `2c36173`) e com o estado verificável do código (`app/core/config.py`, `app/storage/audit_store.py`, rotas FastAPI e suíte de testes).  
@@ -48,7 +48,7 @@ Construir um ecossistema local de agentes especializados em **Quality Assurance 
 - **Runtime local de IA:** Ollama acessível em `127.0.0.1:11434`.
 - **Modelo inicialmente instalado:** `qwen3:4b`.
 - **Modelo recomendado e padrão:** `qwen3:8b` (`OLLAMA_TEMPERATURE=0.1`, `OLLAMA_THINK=false`, perfil `medio`); `qwen3:4b-instruct` segue suportado como alternativa leve em CPU (`pequeno`).
-- **Python / dependências base** (`requirements.txt`): `fastapi`, `uvicorn[standard]`, `httpx`, `pydantic`, `pydantic-settings`, `pytest`, `pytest-asyncio`. Versões testadas fixadas em `requirements.lock`.
+- **Python / dependências** (`requirements.txt`): `fastapi`, `uvicorn[standard]`, `httpx`, `pydantic`, `pydantic-settings`, `langgraph`, `textual`, `pytest` e `pytest-asyncio`. Versões fixadas e dependências transitivas registradas em `requirements.lock`.
 
 ### 1.3 Resumo do que está implementado (Fases 1 a 9)
 
@@ -66,7 +66,9 @@ Construir um ecossistema local de agentes especializados em **Quality Assurance 
 | `QAReviewer` (revisão de `AP-`, `TD-`, `BI-`, `SS-`, provas) | `RV-…` | Implementado e validado |
 | `ProjectAnalyst` (análise do projeto ou de um escopo, com prova conferida e síntese final) | `PA-…`, `F-…` | Incrementos 1, 2 e 3 implementados e validados (23/12/2026) |
 | Persistência SQLite (`data/qa_orchestrator.db`) | 11 tabelas | Implementado |
-| Suíte automatizada (independente do Ollama) | **298 testes** (`testpaths = tests`) | Coletada e validada nas fases |
+| Jobs assíncronos (`app/core/jobs.py`) | `JOB-…` + SSE | Implementado: fila, progresso, polling, cancelamento e recuperação de órfãos |
+| CLI/TUI (`app/cli/`) | `python -m app.cli` | Implementado com painel, sessões, aprovações, jobs/SSE e relatórios |
+| Suíte automatizada (independente do Ollama) | **306 testes** (`testpaths = tests`) | Coletada e validada nas fases |
 
 ### 1.4 Pendências e limitações conhecidas
 
@@ -83,9 +85,9 @@ Construir um ecossistema local de agentes especializados em **Quality Assurance 
 - **Perfis por modelo calibrados só no 4B:** desde 23/12/2026 os limites escalam por perfil (`LLM_PROFILE`, Seção 12.5). Os fatores dos perfis `medio` e `grande` são estimativas proporcionais ao contexto, ainda não calibradas com um modelo maior (etapa 4). Essa calibração foi adiada e não bloqueia o uso do 8B.
 
 
-### 1.5 Estado atual e próximos passos (passagem de trabalho, 19/12/2026)
+### 1.5 Estado atual e próximos passos (passagem de trabalho, 29/12/2026)
 
-**Onde está o código:** tudo na `main` (commit `0990039` com Fase 9, `.venv` alvo, `BugInvestigator` integrado e auditoria multi-linguagem). Repositório sincronizado com `origin/main`. Suíte: `.venv/bin/pytest -q` (283 testes, sem Ollama).
+**Onde está o código:** a base está na `main` até o commit `8c1bcac`; a CLI/TUI e os testes correspondentes estão no working tree desta entrega. Suíte: `pytest --collect-only -q` (306 testes, sem Ollama).
 
 **Concluído até aqui (Fases 1 a 9):** API FastAPI, `QAAnalyst`, `RepositoryInspector` (sem limite fixo de 200 arquivos, detecção de Python/Java/C#/JS/TS/Elixir/Ruby), execução controlada com `.venv` do projeto alvo, `QAOrchestrator` em grafo **LangGraph** (`app/orchestration/graph.py`) com `QualityGateEvaluator` (`qg-2`) e acionamento automático do `BugInvestigator` em `FAIL`, `TestDesigner`, `AutomationEngineer`, `SecurityTester`, `QAReviewer`, `ProjectAnalyst` (incrementos 1, 2 e 3 + auditoria multi-linguagem) e perfis por modelo (`LLM_PROFILE`).
 
@@ -95,7 +97,7 @@ Construir um ecossistema local de agentes especializados em **Quality Assurance 
 3. ~~Adaptação a modelos locais — etapa 3: perfis por modelo~~ — **concluída em 23/12/2026** (Seção 12.5).
 4. Etapa 4: calibração com 2 ou 3 modelos locais, incluindo o Project Analyst no benchmark (a proporção de constatações verificadas é a medida) — **adiada**.
 5. ~~Fase 9: orquestração multiagente com LangGraph~~ — **concluída em 23/12/2026** (`app/orchestration/graph.py` e integração automática do `BugInvestigator` no `QualityGateEvaluator`).
-6. **Próximo:** Fase 10 (jobs assíncronos + interface web amigável), evolução do sandbox para **Podman por stack + aplicação controlada de diffs** no repositório original após revisão/comando do operador, Fase 11 (memória semântica e integrações) e provedores remotos de modelo (Gemini primeiro, Seção 4.3).
+6. **Estado atual:** jobs assíncronos, SSE, CLI/TUI e evolução do sandbox para **Podman por stack + aplicação controlada de diffs** estão implementados. Permanecem a interface web amigável, a Fase 11 (memória semântica e integrações), políticas de retry/observabilidade dos jobs e os provedores remotos de modelo (Gemini primeiro, Seção 4.3).
 
 **Como o usuário trabalha (respeitar):**
 - Responder em português brasileiro. Avançar aos poucos: cada etapa é testada pelo usuário com o modelo real antes do commit; não empurrar a próxima etapa enquanto a atual está em teste.
@@ -103,7 +105,7 @@ Construir um ecossistema local de agentes especializados em **Quality Assurance 
 - Os agentes **não executam** os testes do projeto analisado (só analisam, desenham e codam casos). Modelo local primeiro; nada sai da máquina.
 - Princípio do projeto: regras determinísticas decidem ou conferem; o modelo detecta e explica. Toda afirmação do modelo precisa de prova conferível.
 
-**Ambiente de teste:** Ollama local com `qwen3:4b-instruct` em CPU (~16 GiB RAM, sem GPU; respostas lentas). A porta 8000 está ocupada por outra aplicação: subir a API com `uvicorn app.main:app --host 127.0.0.1 --port 8002`. `REPOSITORY_ALLOWED_ROOTS` no `.env` autoriza `qa_orchestrator`, `eclipsee_backend` e `datacrypt/collector-core-primary` (projetos de terceiros: só leitura, local). Validações reais deixam eventos de teste no `data/qa_orchestrator.db` (inofensivos).
+**Ambiente de teste:** Ollama local com `qwen3:4b-instruct` em CPU (~16 GiB RAM, sem GPU; respostas lentas). Se a porta 8000 estiver ocupada, subir a API com `uvicorn app.main:app --host 127.0.0.1 --port 8002` e apontar o CLI para essa URL. `REPOSITORY_ALLOWED_ROOTS` no `.env` autoriza os repositórios de trabalho (projetos de terceiros: só leitura, local). Validações reais deixam eventos de teste no `data/qa_orchestrator.db` (inofensivos).
 
 ---
 
@@ -197,7 +199,7 @@ Transversal: AuditLog (memória + log JSON + SQLite), Metrics (/metrics), Settin
 
 ### 2.4 Orquestração e arquitetura futura
 
-O fluxo principal do `QAOrchestrator` já roda sobre **LangGraph** (`app/orchestration/graph.py`, `StateGraph(QAOrchestrationState)`) mantendo checkpoints atômicos em SQLite e integrando o `BugInvestigator` quando o Quality Gate retorna `FAIL`. A Fase 10 prevê jobs assíncronos + interface web amigável, e a Fase 11 prevê memória semântica (ChromaDB) e integrações externas (GitHub, CI/CD).
+O fluxo principal do `QAOrchestrator` já roda sobre **LangGraph** (`app/orchestration/graph.py`, `StateGraph(QAOrchestrationState)`) mantendo checkpoints atômicos em SQLite e integrando o `BugInvestigator` quando o Quality Gate retorna `FAIL`. A Fase 10 já inclui jobs assíncronos, SSE e CLI/TUI; permanece a interface web amigável. A Fase 11 prevê memória semântica (ChromaDB) e integrações externas (GitHub, CI/CD).
 
 ---
 
@@ -281,7 +283,7 @@ O sistema pode analisar contexto, planejar tarefas e produzir recomendações. A
 | Fluxo principal (15/12/2026) | **Agentes não executam os testes do projeto analisado:** o fluxo principal é análise → Test Designer → Automation Engineer (execução das Fases 3 e 4 usa o Python do orquestrador e falha em projetos com dependências próprias; código permanece fora do fluxo principal) |
 | Integração entre agentes (atualizado na Fase 9) | Cada agente tem endpoint, saída estruturada e IDs próprios (`RUN-`, `EXR-`, `EV-`, `TD-`, `TC-`, `AP-`, `BI-`, `SS-`, `SF-`, `RV-`, `PA-`). Na orquestração LangGraph, o `QAOrchestrator` já encadeia `QAAnalyst`, `CommandExecutor`, `QualityGateEvaluator` e aciona o `BugInvestigator` automaticamente em caso de `FAIL` |
 | Memória semântica | Posterior (Fase 11), se houver caso de uso |
-| Público e forma de uso (18/12/2026) | QA com noção de terminal; ferramenta **individual e local** primeiro. CLI é a primeira interface prevista; tarefas assíncronas no backend são a base de qualquer interface. Login multiusuário não é necessário agora |
+| Público e forma de uso (atualizado em 29/12/2026) | QA com noção de terminal; ferramenta **individual e local** primeiro. Decisão confirmada: **CLI com TUI (`Textual`)** e **interface web fluida** (stack web ainda em definição) consumindo jobs assíncronos + SSE |
 | Ordem modelo local × provedores remotos (16/12 e 19/12/2026) | Concluir primeiro todo o escopo (incluindo a orquestração) com modelo local via Ollama; provedores remotos só depois (Seção 4.3). **Antes da Fase 9**, tornar o lado local adaptável a modelos mais fortes e mais fracos (perfis por modelo) |
 
 ### 4.2 Decisões adiadas
@@ -324,7 +326,7 @@ A execução controlada (Fase 3) e o orquestrador com Quality Gate (Fase 4) fora
 | Antes da 9 | Adaptação a modelos locais de portes diferentes: interface `LLMProvider` só com Ollama, perfis por modelo, redação no envio, auditoria de provider/modelo ([plano](PLANO-MULTI-PROVIDER-LLM.md), passos 1, 2 e 5) | Etapas 1, 2 e 3 concluídas; calibração da etapa 4 adiada |
 | Antes da 9 | **Agente de análise do projeto inteiro** (linguagens, frameworks, dependências, código, documentação e testes, incluindo a auditoria da suíte existente). Ordem (19/12/2026, revista no mesmo dia): **antecipado para antes da etapa 3**, porque o usuário precisa de análise de código já; os tamanhos de leitura ficam num lugar só, com os valores do 4B, para a etapa 3 ajustar depois. A etapa 4 (calibração) passa a incluí-lo no benchmark. O modelo faz as detecções e o sistema confere a prova: cada afirmação cita arquivo e linha, conferidos no arquivo real; o que não se confirma fica marcado como "não verificado" (não é apagado). A proporção confirmada serve de medida de qualidade por modelo | Incremento 1 concluído (`772c755`); próximo: incremento 2 (Seção 11.3) |
 | 9 | Orquestração multiagente com LangGraph | **Concluída** |
-| 10 | Jobs assíncronos e interface web amigável (além da evolução do sandbox para Podman + aplicação controlada de diffs no repo original) | Planejada |
+| 10 | Jobs assíncronos (concluído), **CLI com TUI (`Textual`)** e interface web fluida (stack em definição) | Em andamento |
 | 11 | Memória semântica (ChromaDB) e integrações (GitHub, CI/CD) | Planejada |
 | — | Provedores remotos de modelo (Gemini, Anthropic, OpenAI) | Planejado, depois do escopo local ([plano](PLANO-MULTI-PROVIDER-LLM.md)) |
 
@@ -572,7 +574,7 @@ Regras em `app/review/reports.py` (nova versão `BI-…` ou `SS-…`; achados de
 ## 11. Agente de Análise do Projeto — Project Analyst (`Concluído`)
 
 - **Objetivo:** o modelo lê o projeto (ou um escopo de pastas e arquivos) e detecta linguagens, frameworks, dependências, configuração, componentes, testes, documentação e riscos; o sistema confere a prova de cada afirmação. Decisões do usuário (19/12/2026): **o modelo faz as detecções** (funciona em qualquer linguagem) e **o sistema confere a prova** (pensando também em quem usa modelos locais mais robustos).
-- **Estado:** incrementos 1, 2 e 3 concluídos e validados (23/12/2026), com auditoria determinística de suíte estendida para Java, C#, JavaScript/TypeScript, Elixir e Ruby além de Python. A etapa 3 da adaptação a modelos locais (perfis por modelo) e a Fase 9 (LangGraph) também foram concluídas; a calibração da etapa 4 segue adiada. Próximo trabalho: Fase 10 e provedores remotos.
+- **Estado:** incrementos 1, 2 e 3 concluídos e validados (23/12/2026), com auditoria determinística de suíte estendida para Java, C#, JavaScript/TypeScript, Elixir e Ruby além de Python. A etapa 3 da adaptação a modelos locais (perfis por modelo), a Fase 9 (LangGraph) e a base da Fase 10 (jobs, SSE e CLI/TUI) também foram concluídas; a calibração da etapa 4 segue adiada. Próximos trabalhos: interface web, Fase 11 e provedores remotos.
 
 ### 11.1 Incremento 1 — leitura, detecção por pedaço e conferência (`Concluído`)
 
@@ -689,10 +691,18 @@ ollama pull qwen3:4b-instruct
 python -m app.main                  # usa API_HOST e API_PORT do .env (padrão 127.0.0.1:8000)
 # ou em desenvolvimento:
 uvicorn app.main:app --host 127.0.0.1 --port 8002 --reload
-pytest -q                           # suíte offline (283 testes)
+pytest --collect-only -q            # confirma a coleta da suíte (306 testes)
 ```
 
-> **Observação sobre portas:** a porta `8000` estava ocupada por outra aplicação durante validações locais; por isso os exemplos operacionais usam `8002` (padrão de `API_PORT` continua `8000`).
+Em outro terminal, com o mesmo `.venv` ativado, inicie a CLI/TUI:
+
+```bash
+python -m app.cli --base-url http://127.0.0.1:8000 --token "$APPROVAL_TOKEN"
+# se a API estiver em 8002:
+python -m app.cli --base-url http://127.0.0.1:8002 --token "$APPROVAL_TOKEN"
+```
+
+> **Observação sobre portas:** `8000` é o padrão de `API_PORT`; use `8002` apenas quando a porta padrão estiver ocupada.
 
 ### 12.2 Variáveis de ambiente (`app/core/config.py` e `.env.example`)
 
@@ -840,7 +850,8 @@ Os limites de cada agente continuam no próprio agente, calibrados para o `qwen3
 | 31 | `15e88d6` | `2026-12-29` | Lucas | **Detector de runtime Podman, validação de diffs no sandbox e aplicação controlada**: `runtime.py`, `EXECUTION_SANDBOX_MODE`, `apply.py` e endpoints `validate-sandbox` / `apply`. *(289 testes)* | `main` |
 | 32 | `b214492` | `2026-12-29` | Lucas | **Documentação**: atualiza Roadmap e Pontos a melhorar no `README.md`. | `main` |
 | 33 | `77a2ac7` | `2026-12-29` | Lucas | **Preparo automático de dependências em cache no Podman para todas as stacks**: `compute_manifest_hash`, caches persistentes por stack (`/cache/m2`, `/cache/gradle`, `/cache/pip` + `/cache/venv`, `/cache/npm` + `/cache/node_modules`, `/cache/gomod`/`/cache/gocache`, `/cache/bundle`, `/cache/mix`/`/cache/hex`/`/cache/deps`, `/cache/nuget`), etapa de preparo com rede opcional e execução offline (`--network=none`), `sandbox_deps` em `evidences`, novas variáveis `EXECUTION_PODMAN_*` e remoção de symlinks do host no modo Podman. *(293 testes)* | `main` |
-| 34 | _este commit_ | `2026-12-29` | Lucas | **Fase 10 (base): jobs assíncronos com SQLite, progresso e SSE**: `JobStore`, `JobManager` (`app/core/jobs.py`), recuperação de jobs órfãos no `lifespan`, endpoints `GET /jobs`, `GET /jobs/{id}`, `GET /jobs/{id}/events` (SSE), `POST /jobs/{id}/cancel`, `?async=true` (`202 Accepted`) em `/qa-runs`, `/qa-runs/{id}/advance`, `/project-analyses`, `/bug-investigations`, `/security-scans`, `/test-designs`, `/automation-proposals`, `/validate-sandbox` e `/reviews`, e callbacks `on_progress` no `QAOrchestrator` e `ProjectAnalyst`. *(298 testes)* | `main` |
+| 34 | `8c1bcac` | `2026-12-29` | Lucas | **Fase 10 (base): jobs assíncronos com SQLite, progresso e SSE**: `JobStore`, `JobManager` (`app/core/jobs.py`), recuperação de jobs órfãos no `lifespan`, endpoints `GET /jobs`, `GET /jobs/{id}`, `GET /jobs/{id}/events` (SSE), `POST /jobs/{id}/cancel`, `?async=true` (`202 Accepted`) em `/qa-runs`, `/qa-runs/{id}/advance`, `/project-analyses`, `/bug-investigations`, `/security-scans`, `/test-designs`, `/automation-proposals`, `/validate-sandbox` e `/reviews`, e callbacks `on_progress` no `QAOrchestrator` e `ProjectAnalyst`. *(298 testes)* | `main` |
+| 35 | _este commit_ | `2026-12-29` | Lucas | **Fase 10: CLI com TUI (`Textual`)**: `app/cli/` (`client.py`, `tui.py`, `main.py`, `__main__.py`), subcomandos `tui`/`status`/`jobs`/`runs`, 5 abas (Painel, Sessões QA, Aprovações, Jobs com SSE ao vivo, Relatórios `PA-*`/`BI-*`/`SS-*`/`AP-*` com `validate-sandbox` e `apply`), dica/botão de `ProjectAnalyst` em `INCONCLUSIVE` e dependência `textual` em `requirements.txt`. *(306 testes coletados)* | `main` |
 
 ### 13.2 Marcos cronológicos pré-commit inicial (conforme `docs/08-changelog.md`)
 

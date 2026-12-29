@@ -4,5 +4,6 @@ httpx
 pydantic
 pydantic-settings
 langgraph
+textual
 pytest
 pytest-asyncio

@@ -16,7 +16,8 @@ class Settings(BaseSettings):
     LLM_PROFILE: str = "auto"
 
     OLLAMA_BASE_URL: str = "http://127.0.0.1:11434"
-    OLLAMA_MODEL: str = "qwen3:4b-instruct"
+    OLLAMA_MODEL: str = "qwen3:8b"
+    OLLAMA_TEMPERATURE: float = Field(default=0.1, ge=0.0, le=2.0)
     OLLAMA_TIMEOUT_SECONDS: float = 240.0
     OLLAMA_HEALTH_TIMEOUT_SECONDS: float = 5.0
     OLLAMA_THINK: bool = False

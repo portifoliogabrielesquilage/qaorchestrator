@@ -69,7 +69,8 @@ CREATE TABLE IF NOT EXISTS evidences (
     output_sha256 TEXT NOT NULL,
     repository_modified INTEGER NOT NULL,
     repository_changes TEXT NOT NULL,
-    limits TEXT NOT NULL
+    limits TEXT NOT NULL,
+    sandbox_isolated INTEGER NOT NULL DEFAULT 0
 );
 """
 
@@ -80,6 +81,7 @@ _BOOL_EVIDENCE_FIELDS = (
     "stdout_truncated",
     "stderr_truncated",
     "repository_modified",
+    "sandbox_isolated",
 )
 
 
@@ -89,6 +91,11 @@ class AuditStore:
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
         with self._connect() as connection:
             connection.executescript(SCHEMA)
+            cols = {row["name"] for row in connection.execute("PRAGMA table_info(evidences)")}
+            if "sandbox_isolated" not in cols:
+                connection.execute(
+                    "ALTER TABLE evidences ADD COLUMN sandbox_isolated INTEGER NOT NULL DEFAULT 0"
+                )
 
     @contextmanager
     def _connect(self) -> Iterator[sqlite3.Connection]:

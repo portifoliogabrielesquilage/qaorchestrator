@@ -81,6 +81,7 @@ class OllamaProvider:
             "think": settings.OLLAMA_THINK,
             "options": {
                 "num_predict": max_output_tokens or settings.OLLAMA_MAX_OUTPUT_TOKENS,
+                "temperature": settings.OLLAMA_TEMPERATURE,
             },
         }
         if self.profile.num_ctx:

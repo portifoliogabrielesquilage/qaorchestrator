@@ -197,8 +197,26 @@ async def test_executor_detects_repository_modification(tmp_path: Path) -> None:
         python_command("open('novo.txt', 'w').write('x')", tmp_path), "EXR-m"
     )
 
+    assert evidence["sandbox_isolated"] is True
     assert evidence["repository_modified"] is True
     assert "added: novo.txt" in evidence["repository_changes"]
+    assert not (tmp_path / "novo.txt").exists()
+
+
+@pytest.mark.asyncio
+async def test_executor_sets_language_sandbox_env(tmp_path: Path) -> None:
+    (tmp_path / "pom.xml").write_text("<project/>", encoding="utf-8")
+    (tmp_path / "package.json").write_text("{}", encoding="utf-8")
+    evidence = await CommandExecutor().run(
+        python_command(
+            "import os; print(os.environ.get('MAVEN_USER_HOME', ''), os.environ.get('npm_config_cache', ''))",
+            tmp_path,
+        ),
+        "EXR-lang",
+    )
+
+    assert ".m2" in evidence["stdout"]
+    assert ".npm" in evidence["stdout"]
 
 
 @pytest.mark.asyncio

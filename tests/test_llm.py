@@ -30,6 +30,19 @@ async def test_chat_disables_thinking_by_default() -> None:
     payload = post.call_args.kwargs["json"]
     assert payload["think"] is False
     assert payload["options"]["num_predict"] == 1200
+    assert payload["options"]["temperature"] == 0.1
+
+
+@pytest.mark.asyncio
+async def test_chat_respects_configured_temperature() -> None:
+    with (
+        patch.object(httpx.AsyncClient, "post", new_callable=AsyncMock) as post,
+        patch("app.core.llm.ollama.settings.OLLAMA_TEMPERATURE", 0.0),
+    ):
+        post.return_value = chat_response()
+        await OllamaProvider(base_url="http://ollama").chat("sistema", "usuário")
+
+    assert post.call_args.kwargs["json"]["options"]["temperature"] == 0.0
 
 
 @pytest.mark.asyncio

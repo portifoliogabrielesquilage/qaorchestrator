@@ -1,9 +1,9 @@
 # QA Agent Ecosystem — Documentação Completa Consolidada
 
 **Versão do aplicativo:** `0.1.0`  
-**Última atualização:** 26/12/2026  
-**Commit de referência:** `3dc5605`  
-**Status geral:** Fases 1 a 9 concluídas (projeto em desenvolvimento ativo — Fase 10 e provedores remotos pendentes) · **283 testes automatizados** (`pytest -q`)
+**Última atualização:** 29/12/2026  
+**Commit de referência:** `4f1ec67`  
+**Status geral:** Fases 1 a 9 concluídas (projeto em desenvolvimento ativo — Fase 10, Fase 11 e provedores remotos pendentes) · **286 testes automatizados** (`pytest -q`)
 
 > **Sobre este documento**  
 > Este arquivo compila e reconcilia todos os 16 documentos Markdown de `docs/` (`README.md` e `01` a `15`) com o histórico completo de commits do repositório Git (`0de90e4` → `2c36173`) e com o estado verificável do código (`app/core/config.py`, `app/storage/audit_store.py`, rotas FastAPI e suíte de testes).  
@@ -47,7 +47,7 @@ Construir um ecossistema local de agentes especializados em **Quality Assurance 
 - **Hardware:** Acer Aspire 5, Intel Core i5-12450H, ~16 GiB RAM, GPU Intel UHD integrada (inferência em CPU).
 - **Runtime local de IA:** Ollama acessível em `127.0.0.1:11434`.
 - **Modelo inicialmente instalado:** `qwen3:4b`.
-- **Modelo recomendado e padrão:** `qwen3:4b-instruct` (`OLLAMA_THINK=false`).
+- **Modelo recomendado e padrão:** `qwen3:8b` (`OLLAMA_TEMPERATURE=0.1`, `OLLAMA_THINK=false`, perfil `medio`); `qwen3:4b-instruct` segue suportado como alternativa leve em CPU (`pequeno`).
 - **Python / dependências base** (`requirements.txt`): `fastapi`, `uvicorn[standard]`, `httpx`, `pydantic`, `pydantic-settings`, `pytest`, `pytest-asyncio`. Versões testadas fixadas em `requirements.lock`.
 
 ### 1.3 Resumo do que está implementado (Fases 1 a 9)
@@ -66,7 +66,7 @@ Construir um ecossistema local de agentes especializados em **Quality Assurance 
 | `QAReviewer` (revisão de `AP-`, `TD-`, `BI-`, `SS-`, provas) | `RV-…` | Implementado e validado |
 | `ProjectAnalyst` (análise do projeto ou de um escopo, com prova conferida e síntese final) | `PA-…`, `F-…` | Incrementos 1, 2 e 3 implementados e validados (23/12/2026) |
 | Persistência SQLite (`data/qa_orchestrator.db`) | 11 tabelas | Implementado |
-| Suíte automatizada (independente do Ollama) | **283 testes** (`testpaths = tests`) | Coletada e validada nas fases |
+| Suíte automatizada (independente do Ollama) | **286 testes** (`testpaths = tests`) | Coletada e validada nas fases |
 
 ### 1.4 Pendências e limitações conhecidas
 
@@ -95,7 +95,7 @@ Construir um ecossistema local de agentes especializados em **Quality Assurance 
 3. ~~Adaptação a modelos locais — etapa 3: perfis por modelo~~ — **concluída em 23/12/2026** (Seção 12.5).
 4. Etapa 4: calibração com 2 ou 3 modelos locais, incluindo o Project Analyst no benchmark (a proporção de constatações verificadas é a medida) — **adiada**.
 5. ~~Fase 9: orquestração multiagente com LangGraph~~ — **concluída em 23/12/2026** (`app/orchestration/graph.py` e integração automática do `BugInvestigator` no `QualityGateEvaluator`).
-6. **Próximo:** Fase 10 (memória semântica e integrações) e provedores remotos de modelo (Gemini primeiro, Seção 4.3).
+6. **Próximo:** Fase 10 (jobs assíncronos + interface web amigável), evolução do sandbox para **Podman por stack + aplicação controlada de diffs** no repositório original após revisão/comando do operador, Fase 11 (memória semântica e integrações) e provedores remotos de modelo (Gemini primeiro, Seção 4.3).
 
 **Como o usuário trabalha (respeitar):**
 - Responder em português brasileiro. Avançar aos poucos: cada etapa é testada pelo usuário com o modelo real antes do commit; não empurrar a próxima etapa enquanto a atual está em teste.
@@ -197,7 +197,7 @@ Transversal: AuditLog (memória + log JSON + SQLite), Metrics (/metrics), Settin
 
 ### 2.4 Orquestração e arquitetura futura
 
-O fluxo principal do `QAOrchestrator` já roda sobre **LangGraph** (`app/orchestration/graph.py`, `StateGraph(QAOrchestrationState)`) mantendo checkpoints atômicos em SQLite e integrando o `BugInvestigator` quando o Quality Gate retorna `FAIL`. A Fase 10 prevê memória semântica (ChromaDB) e integrações externas (GitHub, CI/CD).
+O fluxo principal do `QAOrchestrator` já roda sobre **LangGraph** (`app/orchestration/graph.py`, `StateGraph(QAOrchestrationState)`) mantendo checkpoints atômicos em SQLite e integrando o `BugInvestigator` quando o Quality Gate retorna `FAIL`. A Fase 10 prevê jobs assíncronos + interface web amigável, e a Fase 11 prevê memória semântica (ChromaDB) e integrações externas (GitHub, CI/CD).
 
 ---
 
@@ -280,7 +280,7 @@ O sistema pode analisar contexto, planejar tarefas e produzir recomendações. A
 | QA Reviewer | Regras determinísticas decidem; modelo apenas eleva `aprovado → ajustar` ou aponta contradição com prova obrigatória; originais intactos |
 | Fluxo principal (15/12/2026) | **Agentes não executam os testes do projeto analisado:** o fluxo principal é análise → Test Designer → Automation Engineer (execução das Fases 3 e 4 usa o Python do orquestrador e falha em projetos com dependências próprias; código permanece fora do fluxo principal) |
 | Integração entre agentes (atualizado na Fase 9) | Cada agente tem endpoint, saída estruturada e IDs próprios (`RUN-`, `EXR-`, `EV-`, `TD-`, `TC-`, `AP-`, `BI-`, `SS-`, `SF-`, `RV-`, `PA-`). Na orquestração LangGraph, o `QAOrchestrator` já encadeia `QAAnalyst`, `CommandExecutor`, `QualityGateEvaluator` e aciona o `BugInvestigator` automaticamente em caso de `FAIL` |
-| Memória semântica | Posterior (Fase 10), se houver caso de uso |
+| Memória semântica | Posterior (Fase 11), se houver caso de uso |
 | Público e forma de uso (18/12/2026) | QA com noção de terminal; ferramenta **individual e local** primeiro. CLI é a primeira interface prevista; tarefas assíncronas no backend são a base de qualquer interface. Login multiusuário não é necessário agora |
 | Ordem modelo local × provedores remotos (16/12 e 19/12/2026) | Concluir primeiro todo o escopo (incluindo a orquestração) com modelo local via Ollama; provedores remotos só depois (Seção 4.3). **Antes da Fase 9**, tornar o lado local adaptável a modelos mais fortes e mais fracos (perfis por modelo) |
 
@@ -324,7 +324,8 @@ A execução controlada (Fase 3) e o orquestrador com Quality Gate (Fase 4) fora
 | Antes da 9 | Adaptação a modelos locais de portes diferentes: interface `LLMProvider` só com Ollama, perfis por modelo, redação no envio, auditoria de provider/modelo ([plano](PLANO-MULTI-PROVIDER-LLM.md), passos 1, 2 e 5) | Etapas 1, 2 e 3 concluídas; calibração da etapa 4 adiada |
 | Antes da 9 | **Agente de análise do projeto inteiro** (linguagens, frameworks, dependências, código, documentação e testes, incluindo a auditoria da suíte existente). Ordem (19/12/2026, revista no mesmo dia): **antecipado para antes da etapa 3**, porque o usuário precisa de análise de código já; os tamanhos de leitura ficam num lugar só, com os valores do 4B, para a etapa 3 ajustar depois. A etapa 4 (calibração) passa a incluí-lo no benchmark. O modelo faz as detecções e o sistema confere a prova: cada afirmação cita arquivo e linha, conferidos no arquivo real; o que não se confirma fica marcado como "não verificado" (não é apagado). A proporção confirmada serve de medida de qualidade por modelo | Incremento 1 concluído (`772c755`); próximo: incremento 2 (Seção 11.3) |
 | 9 | Orquestração multiagente com LangGraph | **Concluída** |
-| 10 | Memória semântica (ChromaDB) e integrações (GitHub, CI/CD) | Planejada |
+| 10 | Jobs assíncronos e interface web amigável (além da evolução do sandbox para Podman + aplicação controlada de diffs no repo original) | Planejada |
+| 11 | Memória semântica (ChromaDB) e integrações (GitHub, CI/CD) | Planejada |
 | — | Provedores remotos de modelo (Gemini, Anthropic, OpenAI) | Planejado, depois do escopo local ([plano](PLANO-MULTI-PROVIDER-LLM.md)) |
 
 ---
@@ -702,7 +703,8 @@ pytest -q                           # suíte offline (283 testes)
 | `LLM_MAX_CONCURRENCY` | `1` | Chamadas simultâneas ao modelo; as excedentes esperam na fila |
 | `LLM_PROFILE` | `auto` | Perfil por modelo: `auto` (pelo tamanho informado pelo Ollama), `pequeno`, `medio` ou `grande` (Seção 12.5) |
 | `OLLAMA_BASE_URL` | `http://127.0.0.1:11434` | Endereço local do Ollama |
-| `OLLAMA_MODEL` | `qwen3:4b-instruct` | Modelo padrão |
+| `OLLAMA_MODEL` | `qwen3:8b` | Modelo padrão (`qwen3:4b-instruct` como opção leve) |
+| `OLLAMA_TEMPERATURE` | `0.1` | Temperatura de amostragem (`0.0`–`2.0`); baixa para reduzir variações e alucinações |
 | `OLLAMA_TIMEOUT_SECONDS` | `240.0` (`.env.example`: `600`) | Recomendado `600` em CPU |
 | `OLLAMA_HEALTH_TIMEOUT_SECONDS` | `5.0` | Timeout de `/api/tags` |
 | `OLLAMA_THINK` | `false` | Desativa raciocínio exposto |
@@ -730,7 +732,7 @@ pytest -q                           # suíte offline (283 testes)
 | Execuções | `POST /executions/requests`, `GET /executions/requests`, `GET /executions/requests/{id}` | `400` ferramenta ausente, `403` política/allowlist |
 | Execuções | `POST /executions/requests/{id}/approve`, `.../reject`, `.../run` | `approve`/`reject`: `X-Approval-Token` (`403`/`503`); `run`: `409`/`429` |
 | Evidências | `GET /evidences/{id}`, `POST /executions/analyze` | `EV-…` + `execution_facts` + citações |
-| Sessões QA | `POST /qa-runs`, `GET /qa-runs`, `GET /qa-runs/{id}`, `POST /qa-runs/{id}/advance`, `GET /qa-runs/{id}/report` | Aceita `security_scan_id`, `verifications`, `include_*_analysis` |
+| Sessões QA | `POST /qa-runs`, `GET /qa-runs`, `GET /qa-runs/{id}`, `POST /qa-runs/{id}/advance`, `GET /qa-runs/{id}/report` | Aceita `security_scan_id`, `verifications`, `include_*_analysis`, `include_bug_investigation` |
 | Test Designer | `POST /test-designs`, `GET /test-designs`, `GET /test-designs/{id}`, `GET /test-designs/{id}/export?format=markdown\|json` | `generate: false`, `paths`, `max_units`, `mode: "batch"\|"per_type"` |
 | Automação | `POST /automation-proposals`, `GET /automation-proposals`, `GET /automation-proposals/{id}`, `GET /automation-proposals/{id}/diff` | `framework: "pytest"\|"playwright"`, `base_url`, `review_warnings` |
 | Investigação | `POST /bug-investigations`, `GET /bug-investigations`, `GET /bug-investigations/{id}`, `GET /bug-investigations/{id}/report` | `422` sem campo de relato; `BI-…` |
@@ -826,6 +828,9 @@ Os limites de cada agente continuam no próprio agente, calibrados para o `qwen3
 | 25 | `7c73258` | `2026-12-23` | Lucas | **Project Analyst, incremento 3 — auditoria da suíte de testes existente**: `suite_audit.py` (regras do QA Reviewer em testes existentes, rota inexistente, testes pulados, arquivos sem teste; cruzamento testes × unidades), constatações `source: "regra"`, `audit_tests` no `POST /project-analyses`, seção no relatório e na síntese. Validado em `PA-43750bcd915c`. *(268 testes)* | `main` |
 | 26 | `67d6720` | `2026-12-23` | Lucas | **Adaptação a modelos locais, etapa 3: perfis por modelo**: `profiles.py` (`pequeno`, `medio`, `grande`), `LLM_PROFILE=auto` pelo `/api/show` do Ollama, fator de saída na guarda, `num_ctx` e timeout no Ollama, limites de entrada e de lote escalados nos agentes; `pequeno` reproduz os valores anteriores. `/health` com `llm_profile`. *(277 testes)* | `main` |
 | 27 | `0990039` | `2026-12-23` | Lucas | **Fase 9 — LangGraph, `.venv` alvo, Bug Investigator integrado e auditoria multi-linguagem**: corrige `StateGraph(QAOrchestrationState)` + `ainvoke` em `graph.py`/`orchestrator.py`; `CommandExecutionPolicy` prefere `.venv`/`venv` do repositório alvo; `_step_evaluating_gate` aciona `BugInvestigator` automaticamente em `FAIL` enviando `stdout`/`stderr` (`include_bug_investigation`, coluna `bug_investigation` em `qa_runs`); remove limite padrão de 200 arquivos no `RepositoryInspector`; amplia `suite_audit.py` e `_looks_like_test` para Java, C#, JS/TS, Elixir e Ruby. *(283 testes)* | `main` |
+| 28 | `32fec3f` | `2026-12-26` | Lucas | **Documentação**: alinha `DOCUMENTACAO-COMPLETA.md` e `PLANO-MULTI-PROVIDER-LLM.md` ao estado pós-Fase 9. | `main` |
+| 29 | `4f1ec67` | `2026-12-26` | Lucas | **Documentação**: adiciona seção de **Pontos a melhorar** no `README.md`. | `main` |
+| 30 | _este commit_ | `2026-12-29` | Lucas | **Padrão `qwen3:8b`, temperatura baixa, pré-filtragem de logs, sandbox isolado por linguagem e revisão documental**: define `qwen3:8b` e `OLLAMA_TEMPERATURE=0.1`; `collector.py` prioriza falhas/tracebacks sobre warnings antes de truncar; `CommandExecutor` executa em cópia isolada (`sandbox_work`) com caches por stack (`sandbox_isolated` em `evidences`); reorganiza Fases 10 (UI Web + jobs) e 11 (memória/integrações) e alinha `README.md` e `DOCUMENTACAO-COMPLETA.md`. *(286 testes)* | `main` |
 
 ### 13.2 Marcos cronológicos pré-commit inicial (conforme `docs/08-changelog.md`)
 

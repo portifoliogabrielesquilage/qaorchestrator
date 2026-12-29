@@ -87,10 +87,52 @@ class InvestigationContext:
         }
 
 
+_WARNING_NOISE_LINE = re.compile(
+    r"(?:DeprecationWarning|PendingDeprecationWarning|UserWarning|FutureWarning|"
+    r"-- Docs: https://docs\.pytest\.org|^\s*warnings\.warn\(|^=+ warnings summary =+$)"
+)
+_FAILURE_ANCHOR = re.compile(
+    r"(?:^=+\s*(?:FAILURES|ERRORS)\s*=+$|^FAILED\s+|Traceback \(most recent call last\)|"
+    r"\b(?:AssertionError|Exception|Error)\b:|^\s*E\s{2,})",
+    re.MULTILINE,
+)
+
+
+def _prioritize_failure_output(text: str, limit: int) -> str:
+    """Remove ruído repetitivo de warnings e preserva blocos de falha antes de truncar."""
+    lines = text.splitlines()
+    filtered: list[str] = []
+    omitted_warnings = 0
+    for idx, line in enumerate(lines):
+        if _WARNING_NOISE_LINE.search(line):
+            omitted_warnings += 1
+            continue
+        # Pula a linha de código logo após um DeprecationWarning quando a anterior foi omitida.
+        if omitted_warnings and idx > 0 and _WARNING_NOISE_LINE.search(lines[idx - 1]) and not _FAILURE_ANCHOR.search(line):
+            continue
+        filtered.append(line)
+
+    compact = "\n".join(filtered).strip()
+    if omitted_warnings and compact:
+        compact += f"\n[...{omitted_warnings} linha(s) de warning omitida(s)...]"
+    if len(compact.encode("utf-8")) <= limit:
+        return compact
+
+    # Se ainda exceder o limite, ancora no primeiro bloco de falha/traceback encontrado.
+    anchor = _FAILURE_ANCHOR.search(compact)
+    if anchor:
+        from_anchor = compact[anchor.start():].encode("utf-8")
+        if len(from_anchor) <= limit:
+            return "[...início omitido...]\n" + from_anchor.decode("utf-8", errors="ignore")
+        return "[...início omitido...]\n" + from_anchor[:limit].decode("utf-8", errors="ignore") + "\n[...restante omitido...]"
+
+    return "[...início omitido...]\n" + compact.encode("utf-8")[-limit:].decode("utf-8", errors="ignore")
+
+
 def clean_input(text: str | None, limit: int, keep: str) -> tuple[str, bool]:
     """Remove cores de terminal, redige segredos e limita o tamanho.
 
-    `keep="tail"` preserva o fim (onde ficam o erro e o traceback); `"head"` o início.
+    `keep="tail"` prioriza falhas/tracebacks antes de truncar o início; `"head"` preserva o início.
     """
     if not text:
         return "", False
@@ -99,7 +141,7 @@ def clean_input(text: str | None, limit: int, keep: str) -> tuple[str, bool]:
     if len(encoded) <= limit:
         return text, False
     if keep == "tail":
-        return "[...início omitido...]\n" + encoded[-limit:].decode("utf-8", errors="ignore"), True
+        return _prioritize_failure_output(text, limit), True
     return encoded[:limit].decode("utf-8", errors="ignore") + "\n[...restante omitido...]", True
 
 

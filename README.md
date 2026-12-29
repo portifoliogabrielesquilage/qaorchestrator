@@ -5,10 +5,12 @@ analisa repositórios, desenha casos de teste, propõe testes automatizados e
 executa verificações sob **aprovação humana**. Toda conclusão precisa ser
 sustentada por uma evidência rastreável.
 
-Feito com **FastAPI**, usando modelos locais via **Ollama**. Por padrão é o
-`qwen3:4b-instruct`, que roda em CPU. Nenhum código sai da sua máquina.
+Feito com **FastAPI** e **LangGraph**, usando modelos locais via **Ollama**. Por
+padrão utiliza o `qwen3:8b` (`OLLAMA_TEMPERATURE=0.1`), podendo ser ajustado
+para modelos menores como `qwen3:4b-instruct` em CPU com pouca memória. Nenhum
+código sai da sua máquina.
 
-> Status: **Fases 1 a 9 concluídas** (incluindo Bug Investigator, Security Tester, QA Reviewer, Project Analyst e orquestração LangGraph), com **283 testes automatizados** passando.
+> Status: **Fases 1 a 9 concluídas** (incluindo Bug Investigator, Security Tester, QA Reviewer, Project Analyst e orquestração LangGraph), com **286 testes automatizados** passando.
 > Projeto em desenvolvimento ativo.
 
 ---
@@ -39,12 +41,12 @@ princípio oposto:
 |---|---|
 | **QA Analyst** | Análise de qualidade de um contexto ou de um repositório inteiro: problemas, riscos, cenários e lacunas |
 | **Inspeção de repositório** | Inventário somente leitura, restrito a diretórios autorizados, com redação de segredos |
-| **Execução controlada** | Roda comandos de teste aprovados e guarda a saída como evidência em SQLite |
+| **Execução controlada** | Roda comandos de teste aprovados em sandbox isolado por linguagem (cópia temporária do repo + caches isolados + `setrlimit`) e guarda a saída como evidência em SQLite |
 | **QA Orchestrator** | Sessão de QA completa em grafo **LangGraph**: inspeção → plano → aprovação → execução (com `.venv` do projeto alvo) → Quality Gate → investigação automática de falhas (`Bug Investigator`) |
 | **Project Analyst** | Análise do projeto inteiro ou de um escopo com citações verificadas, síntese estruturada e auditoria determinística de suíte multi-linguagem |
 | **Test Designer** | Casos de teste estruturados (JSON Schema) a partir do código, com cobertura e lacunas; exporta JSON e Markdown |
 | **Automation Engineer** | Converte casos escolhidos por você em testes Pytest ou Playwright, com validação estática, entregues como diff |
-| **Bug Investigator** | A partir de uma falha relatada (descrição, saída de teste, log), localiza o código, consulta o Git e propõe hipóteses de causa raiz com citações verificadas |
+| **Bug Investigator** | A partir de uma falha relatada (descrição, saída de teste com pré-filtragem de ruído, log), localiza o código, consulta o Git e propõe hipóteses de causa raiz com citações verificadas |
 | **QA Reviewer** | Revisa testes gerados, casos, investigações e análises de segurança contra o código (regras + modelo), com veredito por item e versão corrigida |
 | **Security Tester** | Análise estática por regras (código, rotas/autenticação, dependências), triagem dos achados pelo modelo, casos de teste de segurança e integração com o Quality Gate |
 
@@ -72,7 +74,7 @@ código ──► Test Designer ──► casos TC-… ──► humano escolhe 
 com o modelo baixado.
 
 ```bash
-ollama pull qwen3:4b-instruct
+ollama pull qwen3:8b                # ou qwen3:4b-instruct em CPU com pouca RAM
 
 python3 -m venv .venv
 source .venv/bin/activate
@@ -159,7 +161,8 @@ A suíte usa um modelo simulado e um banco temporário, então roda sem Ollama.
 - [x] **7b**: Security Tester
 - [x] **8**: QA Reviewer
 - [x] **9**: orquestração multiagente (LangGraph) com interdependência entre agentes (incluindo acionamento automático do Bug Investigator em falhas)
-- [ ] **10**: memória e integrações
+- [ ] **10**: jobs assíncronos + interface web amigável
+- [ ] **11**: memória semântica e integrações (GitHub, CI/CD)
 - [ ] Suporte a outros provedores (Anthropic, OpenAI, Gemini) além do Ollama
 
 ## Documentação
@@ -170,9 +173,9 @@ está em [docs/DOCUMENTACAO-COMPLETA.md](docs/DOCUMENTACAO-COMPLETA.md).
 
 ## Limitações conhecidas
 
-- Com um modelo de 4B em CPU, cada chamada leva de 10 s a vários minutos, e a
-  qualidade dos casos e testes gerados varia. A revisão humana é parte do
-  fluxo, não um opcional.
+- Com modelos locais em CPU (`4B` ou `8B`), chamadas analíticas mais longas
+  podem levar de dezenas de segundos a vários minutos, e a revisão humana
+  continua sendo parte obrigatória do fluxo.
 - A extração de unidades testáveis cobre apenas código Python.
 - Testes Playwright cobrem endpoints (API de requisições), não interface com
   navegador.
@@ -195,9 +198,12 @@ está em [docs/DOCUMENTACAO-COMPLETA.md](docs/DOCUMENTACAO-COMPLETA.md).
    testes × unidades/rotas, `TestDesigner`, `AutomationEngineer` e regras do
    `SecurityTester` (hoje restritos a AST Python) para Java, C#, JS/TS, Elixir e
    Ruby.
-5. **Isolamento real das execuções:** rodar comandos aprovados em containers ou
-   namespaces isolados (além de `setrlimit`) para bloquear alterações no
-   repositório e acessos indevidos de rede/disco durante testes.
+5. **Isolamento em containers Podman e aplicação controlada de diffs:** evoluir o
+   sandbox atual de processo/diretório temporário para containers Podman
+   efêmeros montados a partir do runtime detectado (`pom.xml`, `.python-version`,
+   `package.json`), permitindo validar testes gerados (`AP-*`) dentro do sandbox
+   e aplicar o `git apply` no repositório original apenas após revisão e comando
+   explícito do operador.
 6. **Perfis, calibração e provedores remotos:** calibrar empiricamente os
    perfis `medio` e `grande` (benchmark entre modelos) e implementar os
    adaptadores remotos (Gemini, Anthropic, OpenAI) sobre `LLMProvider`.

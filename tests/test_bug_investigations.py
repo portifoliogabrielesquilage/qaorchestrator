@@ -98,6 +98,24 @@ def test_clean_input_strips_colors_redacts_secrets_and_keeps_tail() -> None:
     assert "hunter2" not in text
 
 
+def test_clean_input_prioritizes_failure_block_over_warnings() -> None:
+    failure = (
+        "=================================== FAILURES ===================================\n"
+        "tests/test_api.py:20: in test_tc_001\n"
+        "    assert response.status_code == 413\n"
+        "E   AssertionError: esperado 413, veio 201\n"
+    )
+    warnings = "\n".join(
+        f"/usr/lib/asyncio.py:{i}: DeprecationWarning: get_event_loop_policy is deprecated\n  policy = get()"
+        for i in range(40)
+    )
+    text, cut = clean_input(failure + "\n" + warnings, 400, "tail")
+    assert cut
+    assert "tests/test_api.py:20" in text
+    assert "AssertionError: esperado 413, veio 201" in text
+    assert "DeprecationWarning" not in text
+
+
 # Localização -------------------------------------------------------------------------
 
 

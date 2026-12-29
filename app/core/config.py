@@ -43,6 +43,10 @@ class Settings(BaseSettings):
     EXECUTION_MAX_CONCURRENCY: int = 1
     # Sandbox de execução: local (diretório temporário + setrlimit) | podman | auto
     EXECUTION_SANDBOX_MODE: str = "local"
+    EXECUTION_PODMAN_CACHE_DIR: str = "data/podman_cache"
+    EXECUTION_PODMAN_PREPARE_DEPS: bool = True
+    EXECUTION_PODMAN_NETWORK_ON_PREP: bool = True
+    EXECUTION_PODMAN_PREP_TIMEOUT_SECONDS: float = 600.0
 
     model_config = SettingsConfigDict(
         env_file=".env",

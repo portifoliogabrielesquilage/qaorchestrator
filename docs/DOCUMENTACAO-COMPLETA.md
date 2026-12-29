@@ -3,7 +3,7 @@
 **Versão do aplicativo:** `0.1.0`  
 **Última atualização:** 29/12/2026  
 **Commit de referência:** `4f1ec67`  
-**Status geral:** Fases 1 a 9 concluídas (projeto em desenvolvimento ativo — Fase 10, Fase 11 e provedores remotos pendentes) · **289 testes automatizados** (`pytest -q`)
+**Status geral:** Fases 1 a 9 concluídas (projeto em desenvolvimento ativo — Fase 10, Fase 11 e provedores remotos pendentes) · **293 testes automatizados** (`pytest -q`)
 
 > **Sobre este documento**  
 > Este arquivo compila e reconcilia todos os 16 documentos Markdown de `docs/` (`README.md` e `01` a `15`) com o histórico completo de commits do repositório Git (`0de90e4` → `2c36173`) e com o estado verificável do código (`app/core/config.py`, `app/storage/audit_store.py`, rotas FastAPI e suíte de testes).  
@@ -66,7 +66,7 @@ Construir um ecossistema local de agentes especializados em **Quality Assurance 
 | `QAReviewer` (revisão de `AP-`, `TD-`, `BI-`, `SS-`, provas) | `RV-…` | Implementado e validado |
 | `ProjectAnalyst` (análise do projeto ou de um escopo, com prova conferida e síntese final) | `PA-…`, `F-…` | Incrementos 1, 2 e 3 implementados e validados (23/12/2026) |
 | Persistência SQLite (`data/qa_orchestrator.db`) | 11 tabelas | Implementado |
-| Suíte automatizada (independente do Ollama) | **289 testes** (`testpaths = tests`) | Coletada e validada nas fases |
+| Suíte automatizada (independente do Ollama) | **293 testes** (`testpaths = tests`) | Coletada e validada nas fases |
 
 ### 1.4 Pendências e limitações conhecidas
 
@@ -721,6 +721,10 @@ pytest -q                           # suíte offline (283 testes)
 | `EXECUTION_MAX_FILE_SIZE_MB` | `50` | `RLIMIT_FSIZE` |
 | `EXECUTION_MAX_CONCURRENCY` | `1` | Excedente retorna `429` |
 | `EXECUTION_SANDBOX_MODE` | `local` | Sandbox: `local` (cópia temporária + `setrlimit`), `podman` (container por runtime) ou `auto` |
+| `EXECUTION_PODMAN_CACHE_DIR` | `data/podman_cache` | Diretório persistente no host para caches de dependências por stack |
+| `EXECUTION_PODMAN_PREPARE_DEPS` | `true` | Prepara dependências em cache no Podman quando o marcador do manifesto não existe |
+| `EXECUTION_PODMAN_NETWORK_ON_PREP` | `true` | Permite rede apenas na etapa de preparo de dependências (testes rodam sempre com `--network=none`) |
+| `EXECUTION_PODMAN_PREP_TIMEOUT_SECONDS` | `600.0` | Timeout da etapa de preparo de dependências no Podman |
 
 ### 12.3 Mapa completo de endpoints (46 rotas)
 
@@ -832,6 +836,9 @@ Os limites de cada agente continuam no próprio agente, calibrados para o `qwen3
 | 28 | `32fec3f` | `2026-12-26` | Lucas | **Documentação**: alinha `DOCUMENTACAO-COMPLETA.md` e `PLANO-MULTI-PROVIDER-LLM.md` ao estado pós-Fase 9. | `main` |
 | 29 | `4f1ec67` | `2026-12-26` | Lucas | **Documentação**: adiciona seção de **Pontos a melhorar** no `README.md`. | `main` |
 | 30 | `76efb42` | `2026-12-29` | Lucas | **Padrão `qwen3:8b`, temperatura baixa, pré-filtragem de logs, sandbox isolado por linguagem e revisão documental**: define `qwen3:8b` e `OLLAMA_TEMPERATURE=0.1`; `collector.py` prioriza falhas/tracebacks sobre warnings antes de truncar; `CommandExecutor` executa em cópia isolada (`sandbox_work`) com caches por stack (`sandbox_isolated` em `evidences`); reorganiza Fases 10 (UI Web + jobs) e 11 (memória/integrações) e alinha `README.md` e `DOCUMENTACAO-COMPLETA.md`. *(286 testes)* | `main` |
+| 31 | `15e88d6` | `2026-12-29` | Lucas | **Detector de runtime Podman, validação de diffs no sandbox e aplicação controlada**: `runtime.py`, `EXECUTION_SANDBOX_MODE`, `apply.py` e endpoints `validate-sandbox` / `apply`. *(289 testes)* | `main` |
+| 32 | `b214492` | `2026-12-29` | Lucas | **Documentação**: atualiza Roadmap e Pontos a melhorar no `README.md`. | `main` |
+| 33 | _este commit_ | `2026-12-29` | Lucas | **Preparo automático de dependências em cache no Podman para todas as stacks**: `compute_manifest_hash`, caches persistentes por stack (`/cache/m2`, `/cache/gradle`, `/cache/pip` + `/cache/venv`, `/cache/npm` + `/cache/node_modules`, `/cache/gomod`/`/cache/gocache`, `/cache/bundle`, `/cache/mix`/`/cache/hex`/`/cache/deps`, `/cache/nuget`), etapa de preparo com rede opcional e execução offline (`--network=none`), `sandbox_deps` em `evidences`, novas variáveis `EXECUTION_PODMAN_*` e remoção de symlinks do host no modo Podman. *(293 testes)* | `main` |
 
 ### 13.2 Marcos cronológicos pré-commit inicial (conforme `docs/08-changelog.md`)
 

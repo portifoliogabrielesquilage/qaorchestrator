@@ -16,7 +16,18 @@ from time import perf_counter
 from typing import Any
 
 from app.execution.policy import ValidatedCommand
-from app.execution.runtime import build_podman_argv, detect_runtime, podman_available
+from app.execution.runtime import (
+    RuntimeSpec,
+    build_dep_prep_command,
+    build_podman_argv,
+    build_podman_prep_argv,
+    compute_manifest_hash,
+    detect_runtime,
+    podman_available,
+    podman_cache_marker,
+    prepare_cache_dirs,
+    write_cache_marker,
+)
 from app.repositories.inspector import RepositoryInspector
 
 
@@ -69,8 +80,10 @@ def _detect_sandbox_languages(root: Path) -> set[str]:
     return detected
 
 
-def _prepare_sandbox_workspace(source_root: Path, sandbox_work: Path) -> None:
-    """Espelha o repositório no sandbox mantendo ambientes pesados em symlink somente leitura."""
+def _prepare_sandbox_workspace(
+    source_root: Path, sandbox_work: Path, *, symlink_host_envs: bool = True
+) -> None:
+    """Espelha o repositório no sandbox mantendo ambientes pesados em symlink no modo local."""
     shutil.copytree(
         source_root,
         sandbox_work,
@@ -78,6 +91,8 @@ def _prepare_sandbox_workspace(source_root: Path, sandbox_work: Path) -> None:
         symlinks=True,
         dirs_exist_ok=True,
     )
+    if not symlink_host_envs:
+        return
     for link_dir in _SANDBOX_SYMLINK_DIRS:
         src = source_root / link_dir
         dst = sandbox_work / link_dir
@@ -125,9 +140,17 @@ class CommandExecutor:
         self,
         limits: ExecutionLimits | None = None,
         sandbox_mode: str = "local",
+        podman_cache_dir: str | Path = "data/podman_cache",
+        podman_prepare_deps: bool = True,
+        podman_allow_network_on_prep: bool = True,
+        podman_prep_timeout_seconds: float = 600.0,
     ) -> None:
         self.limits = limits or ExecutionLimits()
         self.sandbox_mode = (sandbox_mode or "local").strip().lower()
+        self.podman_cache_dir = Path(podman_cache_dir).expanduser()
+        self.podman_prepare_deps = podman_prepare_deps
+        self.podman_allow_network_on_prep = podman_allow_network_on_prep
+        self.podman_prep_timeout_seconds = podman_prep_timeout_seconds
         self._running = 0
 
     @property
@@ -213,12 +236,78 @@ class CommandExecutor:
             sandbox_home = str(Path(sandbox_root) / "home")
             sandbox_work = Path(sandbox_root) / "work"
             Path(sandbox_home).mkdir(parents=True, exist_ok=True)
-            _prepare_sandbox_workspace(command.cwd, sandbox_work)
-            before = _snapshot(sandbox_work)
             env = self._environment(sandbox_home, command)
-            argv, sandbox_backend, runtime_spec = self._resolve_execution_backend(
-                command, sandbox_work, sandbox_home, env
+            runtime_spec = self._select_podman_runtime(command, env)
+            sandbox_backend = "podman" if runtime_spec is not None else "local"
+            _prepare_sandbox_workspace(
+                command.cwd,
+                sandbox_work,
+                symlink_host_envs=(sandbox_backend == "local"),
             )
+            sandbox_deps: dict[str, Any] | None = None
+            if runtime_spec is not None:
+                deps_key = compute_manifest_hash(command.cwd, runtime_spec)
+                prepare_cache_dirs(self.podman_cache_dir, runtime_spec, deps_key)
+                sandbox_deps = await self._prepare_podman_deps(
+                    runtime_spec, command.cwd, sandbox_work, sandbox_home, env, deps_key
+                )
+                if sandbox_deps["status"] in {"failed", "timeout"}:
+                    duration = perf_counter() - started
+                    finished_at = datetime.now(UTC)
+                    prep_timed_out = sandbox_deps["status"] == "timeout"
+                    prep_err = RepositoryInspector.redact_secrets(
+                        sandbox_deps.get("stderr") or "Falha ao preparar dependências no container Podman."
+                    )
+                    prep_out = RepositoryInspector.redact_secrets(sandbox_deps.get("stdout") or "")
+                    digest = hashlib.sha256(f"{prep_out}\0{prep_err}".encode()).hexdigest()
+                    return {
+                        "id": f"EV-{uuid.uuid4().hex[:12]}",
+                        "request_id": request_id,
+                        "created_at": finished_at.isoformat(),
+                        "command": command.display,
+                        "argv": list(command.argv),
+                        "cwd": str(command.cwd),
+                        "sandbox_isolated": True,
+                        "sandbox_backend": sandbox_backend,
+                        "sandbox_runtime": runtime_spec.as_dict(),
+                        "sandbox_deps": {
+                            k: v for k, v in sandbox_deps.items() if k not in {"stdout", "stderr"}
+                        },
+                        "exit_code": None if prep_timed_out else sandbox_deps.get("exit_code", 1),
+                        "timed_out": prep_timed_out,
+                        "duration_seconds": round(duration, 3),
+                        "started_at": started_at.isoformat(),
+                        "finished_at": finished_at.isoformat(),
+                        "stdout": prep_out,
+                        "stderr": prep_err,
+                        "stdout_truncated": False,
+                        "stderr_truncated": False,
+                        "stdout_bytes": len(prep_out.encode("utf-8")),
+                        "stderr_bytes": len(prep_err.encode("utf-8")),
+                        "output_sha256": digest,
+                        "repository_modified": False,
+                        "repository_changes": [],
+                        "limits": asdict(limits),
+                    }
+                use_cached_venv = runtime_spec.language == "Python" and sandbox_deps["status"] in {
+                    "cache_hit",
+                    "prepared",
+                }
+                argv = build_podman_argv(
+                    runtime_spec,
+                    command,
+                    sandbox_work,
+                    sandbox_home,
+                    max_memory_mb=self.limits.max_memory_mb,
+                    env=env,
+                    cache_dir=self.podman_cache_dir,
+                    deps_key=deps_key,
+                    use_cached_venv=use_cached_venv,
+                )
+            else:
+                argv = command.argv
+
+            before = _snapshot(sandbox_work)
             process = await asyncio.create_subprocess_exec(
                 *argv,
                 cwd=sandbox_work,
@@ -268,6 +357,11 @@ class CommandExecutor:
             "sandbox_isolated": True,
             "sandbox_backend": sandbox_backend,
             "sandbox_runtime": runtime_spec.as_dict() if runtime_spec else None,
+            "sandbox_deps": (
+                {k: v for k, v in sandbox_deps.items() if k not in {"stdout", "stderr"}}
+                if sandbox_deps is not None
+                else None
+            ),
             "exit_code": None if timed_out else process.returncode,
             "timed_out": timed_out,
             "duration_seconds": round(duration, 3),
@@ -285,28 +379,116 @@ class CommandExecutor:
             "limits": asdict(limits),
         }
 
-    def _resolve_execution_backend(
+    def _select_podman_runtime(
+        self, command: ValidatedCommand, env: dict[str, str]
+    ) -> RuntimeSpec | None:
+        if self.sandbox_mode not in {"podman", "auto"} or not podman_available():
+            return None
+        spec = detect_runtime(command.cwd)
+        if spec is None:
+            return None
+        if self.sandbox_mode == "podman" or "VIRTUAL_ENV" not in env:
+            return spec
+        return None
+
+    async def _prepare_podman_deps(
         self,
-        command: ValidatedCommand,
+        spec: RuntimeSpec,
+        source_root: Path,
         sandbox_work: Path,
         sandbox_home: str,
         env: dict[str, str],
-    ) -> tuple[tuple[str, ...], str, Any]:
-        if self.sandbox_mode in {"podman", "auto"} and podman_available():
-            spec = detect_runtime(command.cwd)
-            if spec is not None and (
-                self.sandbox_mode == "podman" or "VIRTUAL_ENV" not in env
-            ):
-                podman_argv = build_podman_argv(
-                    spec,
-                    command,
-                    sandbox_work,
-                    sandbox_home,
-                    max_memory_mb=self.limits.max_memory_mb,
-                    env=env,
-                )
-                return podman_argv, "podman", spec
-        return command.argv, "local", None
+        deps_key: str,
+    ) -> dict[str, Any]:
+        """Popula o cache persistente de dependências da stack antes da execução offline."""
+        marker = podman_cache_marker(self.podman_cache_dir, spec, deps_key)
+        if marker.is_file():
+            return {
+                "status": "cache_hit",
+                "deps_key": deps_key,
+                "cache_subdir": spec.cache_subdir,
+                "duration_seconds": 0.0,
+                "command": None,
+            }
+        if not self.podman_prepare_deps:
+            return {
+                "status": "skipped",
+                "deps_key": deps_key,
+                "cache_subdir": spec.cache_subdir,
+                "duration_seconds": 0.0,
+                "command": None,
+            }
+        prep_cmd = build_dep_prep_command(spec, source_root)
+        if prep_cmd is None:
+            return {
+                "status": "skipped",
+                "deps_key": deps_key,
+                "cache_subdir": spec.cache_subdir,
+                "duration_seconds": 0.0,
+                "command": None,
+            }
+
+        prep_argv = build_podman_prep_argv(
+            spec,
+            prep_cmd,
+            sandbox_work,
+            sandbox_home,
+            max_memory_mb=self.limits.max_memory_mb,
+            env=env,
+            cache_dir=self.podman_cache_dir,
+            deps_key=deps_key,
+            allow_network=self.podman_allow_network_on_prep,
+        )
+        started = perf_counter()
+        timed_out = False
+        process = await asyncio.create_subprocess_exec(
+            *prep_argv,
+            cwd=sandbox_work,
+            env=env,
+            stdin=asyncio.subprocess.DEVNULL,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+            start_new_session=True,
+        )
+        assert process.stdout is not None and process.stderr is not None
+        readers = asyncio.gather(
+            _read_capped(process.stdout, self.limits.max_output_bytes),
+            _read_capped(process.stderr, self.limits.max_output_bytes),
+        )
+        try:
+            await asyncio.wait_for(process.wait(), timeout=self.podman_prep_timeout_seconds)
+        except TimeoutError:
+            timed_out = True
+            self._kill_group(process.pid)
+            await process.wait()
+        try:
+            (stdout, _), (stderr, _) = await asyncio.wait_for(readers, timeout=_READER_GRACE_SECONDS)
+        except TimeoutError:
+            self._kill_group(process.pid)
+            readers.cancel()
+            stdout, stderr = b"", b""
+        duration = round(perf_counter() - started, 3)
+
+        if not timed_out and process.returncode == 0:
+            write_cache_marker(self.podman_cache_dir, spec, deps_key)
+            return {
+                "status": "prepared",
+                "deps_key": deps_key,
+                "cache_subdir": spec.cache_subdir,
+                "duration_seconds": duration,
+                "command": " ".join(prep_cmd),
+                "exit_code": 0,
+            }
+        return {
+            "status": "timeout" if timed_out else "failed",
+            "deps_key": deps_key,
+            "cache_subdir": spec.cache_subdir,
+            "duration_seconds": duration,
+            "command": " ".join(prep_cmd),
+            "exit_code": None if timed_out else process.returncode,
+            "stdout": stdout.decode("utf-8", errors="replace"),
+            "stderr": stderr.decode("utf-8", errors="replace"),
+        }
 
     @staticmethod
     def _kill_group(pid: int) -> None:

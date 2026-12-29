@@ -245,13 +245,76 @@ def test_detect_runtime_identifies_manifest_versions(tmp_path: Path) -> None:
 async def test_executor_uses_podman_when_configured(tmp_path: Path) -> None:
     from unittest.mock import AsyncMock, MagicMock, patch
 
-    (tmp_path / "pom.xml").write_text("<project><properties><java.version>17</java.version></properties></project>", encoding="utf-8")
+    repo_dir = tmp_path / "java_repo"
+    repo_dir.mkdir()
+    (repo_dir / "pom.xml").write_text(
+        "<project><properties><java.version>17</java.version></properties></project>", encoding="utf-8"
+    )
+    cache_dir = tmp_path / "podman_cache"
+
+    def make_proc(stdout: bytes = b"ok\n", stderr: bytes = b"", returncode: int = 0) -> MagicMock:
+        proc = MagicMock()
+        proc.pid = 99999
+        proc.returncode = returncode
+        proc.stdout = AsyncMock()
+        proc.stderr = AsyncMock()
+        proc.stdout.read = AsyncMock(side_effect=[stdout, b""])
+        proc.stderr.read = AsyncMock(side_effect=[stderr, b""])
+        proc.wait = AsyncMock(return_value=returncode)
+        return proc
+
+    with (
+        patch("app.execution.executor.podman_available", return_value=True),
+        patch(
+            "asyncio.create_subprocess_exec",
+            new_callable=AsyncMock,
+            side_effect=[make_proc(b"deps ok\n"), make_proc(b"podman ok\n")],
+        ) as spawn,
+    ):
+        evidence = await CommandExecutor(
+            sandbox_mode="podman",
+            podman_cache_dir=cache_dir,
+        ).run(python_command("print('x')", repo_dir), "EXR-pod")
+
+    assert spawn.call_count == 2
+    prep_argv = spawn.call_args_list[0].args
+    run_argv = spawn.call_args_list[1].args
+    assert prep_argv[0] == "podman" and "--network=none" not in prep_argv
+    assert "maven:3.9-eclipse-temurin-17" in prep_argv
+    assert any(":/cache/m2:Z" in arg for arg in prep_argv)
+    assert "test-compile" in prep_argv
+
+    assert run_argv[0] == "podman" and "--network=none" in run_argv
+    assert "maven:3.9-eclipse-temurin-17" in run_argv
+    assert any(":/cache/m2:Z" in arg for arg in run_argv)
+    assert evidence["sandbox_backend"] == "podman"
+    assert evidence["sandbox_runtime"]["image"] == "maven:3.9-eclipse-temurin-17"
+    assert evidence["sandbox_deps"]["status"] == "prepared"
+    assert (cache_dir / "maven" / f".ready-{evidence['sandbox_deps']['deps_key']}").is_file()
+
+
+@pytest.mark.asyncio
+async def test_executor_reuses_podman_cache_marker_without_prep(tmp_path: Path) -> None:
+    from unittest.mock import AsyncMock, MagicMock, patch
+
+    from app.execution.runtime import compute_manifest_hash, detect_runtime, write_cache_marker
+
+    repo_dir = tmp_path / "py_repo"
+    repo_dir.mkdir()
+    (repo_dir / "requirements.txt").write_text("pytest==8.3.0\n", encoding="utf-8")
+    (repo_dir / ".python-version").write_text("3.12\n", encoding="utf-8")
+    cache_dir = tmp_path / "podman_cache"
+    spec = detect_runtime(repo_dir)
+    assert spec is not None
+    deps_key = compute_manifest_hash(repo_dir, spec)
+    write_cache_marker(cache_dir, spec, deps_key)
+
     fake_proc = MagicMock()
     fake_proc.pid = 99999
     fake_proc.returncode = 0
     fake_proc.stdout = AsyncMock()
     fake_proc.stderr = AsyncMock()
-    fake_proc.stdout.read = AsyncMock(side_effect=[b"podman ok\n", b""])
+    fake_proc.stdout.read = AsyncMock(side_effect=[b"1 passed\n", b""])
     fake_proc.stderr.read = AsyncMock(side_effect=[b"", b""])
     fake_proc.wait = AsyncMock(return_value=0)
 
@@ -259,16 +322,103 @@ async def test_executor_uses_podman_when_configured(tmp_path: Path) -> None:
         patch("app.execution.executor.podman_available", return_value=True),
         patch("asyncio.create_subprocess_exec", new_callable=AsyncMock, return_value=fake_proc) as spawn,
     ):
-        evidence = await CommandExecutor(sandbox_mode="podman").run(
-            python_command("print('x')", tmp_path), "EXR-pod"
-        )
+        evidence = await CommandExecutor(
+            sandbox_mode="podman",
+            podman_cache_dir=cache_dir,
+        ).run(python_command("print('ok')", repo_dir), "EXR-hit")
 
-    called_argv = spawn.call_args.args
-    assert called_argv[0] == "podman"
-    assert "maven:3.9-eclipse-temurin-17" in called_argv
-    assert "--network=none" in called_argv
-    assert evidence["sandbox_backend"] == "podman"
-    assert evidence["sandbox_runtime"]["image"] == "maven:3.9-eclipse-temurin-17"
+    assert spawn.call_count == 1
+    run_argv = spawn.call_args.args
+    assert "--network=none" in run_argv
+    assert "/cache/venv/bin/python" in run_argv
+    assert any(":/cache/pip:Z" in arg for arg in run_argv)
+    assert any(":/cache/venv:Z" in arg for arg in run_argv)
+    assert evidence["sandbox_deps"]["status"] == "cache_hit"
+    assert evidence["sandbox_deps"]["deps_key"] == deps_key
+
+
+@pytest.mark.asyncio
+async def test_executor_reports_podman_prep_failure(tmp_path: Path) -> None:
+    from unittest.mock import AsyncMock, MagicMock, patch
+
+    repo_dir = tmp_path / "node_repo"
+    repo_dir.mkdir()
+    (repo_dir / "package.json").write_text('{"name":"demo"}', encoding="utf-8")
+    cache_dir = tmp_path / "podman_cache"
+
+    fake_proc = MagicMock()
+    fake_proc.pid = 99999
+    fake_proc.returncode = 1
+    fake_proc.stdout = AsyncMock()
+    fake_proc.stderr = AsyncMock()
+    fake_proc.stdout.read = AsyncMock(side_effect=[b"", b""])
+    fake_proc.stderr.read = AsyncMock(side_effect=[b"npm ERR! E404\n", b""])
+    fake_proc.wait = AsyncMock(return_value=1)
+
+    with (
+        patch("app.execution.executor.podman_available", return_value=True),
+        patch("asyncio.create_subprocess_exec", new_callable=AsyncMock, return_value=fake_proc) as spawn,
+    ):
+        evidence = await CommandExecutor(
+            sandbox_mode="podman",
+            podman_cache_dir=cache_dir,
+        ).run(python_command("print('never')", repo_dir), "EXR-fail")
+
+    assert spawn.call_count == 1
+    assert evidence["exit_code"] == 1
+    assert evidence["sandbox_deps"]["status"] == "failed"
+    assert "npm ERR! E404" in evidence["stderr"]
+    assert not list((cache_dir / "node").glob(".ready-*"))
+
+
+def test_podman_prep_commands_across_stacks(tmp_path: Path) -> None:
+    from app.execution.runtime import build_dep_prep_command, compute_manifest_hash, detect_runtime
+
+    py_dir = tmp_path / "py"
+    py_dir.mkdir()
+    (py_dir / "requirements.txt").write_text("pytest\n", encoding="utf-8")
+    (py_dir / "pyproject.toml").write_text("[tool.pytest.ini_options]\naddopts='-q'\n", encoding="utf-8")
+    py_spec = detect_runtime(py_dir)
+    assert py_spec is not None
+    py_cmd = build_dep_prep_command(py_spec, py_dir)
+    assert py_cmd is not None and "-r requirements.txt" in py_cmd[2] and "pip install" in py_cmd[2]
+    assert "install --no-input --cache-dir /cache/pip ." not in py_cmd[2]
+    h1 = compute_manifest_hash(py_dir, py_spec)
+    (py_dir / "requirements.txt").write_text("pytest\nhttpx\n", encoding="utf-8")
+    assert compute_manifest_hash(py_dir, py_spec) != h1
+
+    cases = {
+        "gradle": ("build.gradle", "sourceCompatibility = '21'", "testClasses"),
+        "go": ("go.mod", "module example.com/app\n\ngo 1.22\n", "download"),
+        "ruby": ("Gemfile", "source 'https://rubygems.org'\n", "install"),
+        "elixir": ("mix.exs", "defmodule App.MixProject do end\n", "deps.get"),
+        "dotnet": ("App.csproj", "<Project><PropertyGroup><TargetFramework>net8.0</TargetFramework></PropertyGroup></Project>", "restore"),
+    }
+    for name, (filename, content, expected) in cases.items():
+        d = tmp_path / name
+        d.mkdir()
+        (d / filename).write_text(content, encoding="utf-8")
+        spec = detect_runtime(d)
+        assert spec is not None
+        prep = build_dep_prep_command(spec, d)
+        assert prep is not None and expected in " ".join(prep)
+
+
+def test_podman_workspace_skips_host_env_symlinks(tmp_path: Path) -> None:
+    from app.execution.executor import _prepare_sandbox_workspace
+
+    src = tmp_path / "src"
+    dst_local = tmp_path / "dst_local"
+    dst_podman = tmp_path / "dst_podman"
+    (src / ".venv" / "bin").mkdir(parents=True)
+    (src / "app.py").write_text("print('hi')\n", encoding="utf-8")
+
+    _prepare_sandbox_workspace(src, dst_local, symlink_host_envs=True)
+    _prepare_sandbox_workspace(src, dst_podman, symlink_host_envs=False)
+
+    assert (dst_local / ".venv").is_symlink()
+    assert not (dst_podman / ".venv").exists()
+    assert (dst_podman / "app.py").is_file()
 
 
 @pytest.mark.asyncio

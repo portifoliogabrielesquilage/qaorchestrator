@@ -39,6 +39,10 @@ def build_approval_service(inspector: RepositoryInspector) -> ApprovalService:
             max_concurrency=settings.EXECUTION_MAX_CONCURRENCY,
         ),
         sandbox_mode=settings.EXECUTION_SANDBOX_MODE,
+        podman_cache_dir=settings.EXECUTION_PODMAN_CACHE_DIR,
+        podman_prepare_deps=settings.EXECUTION_PODMAN_PREPARE_DEPS,
+        podman_allow_network_on_prep=settings.EXECUTION_PODMAN_NETWORK_ON_PREP,
+        podman_prep_timeout_seconds=settings.EXECUTION_PODMAN_PREP_TIMEOUT_SECONDS,
     )
     return ApprovalService(
         store=store,

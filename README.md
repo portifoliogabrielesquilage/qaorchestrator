@@ -130,7 +130,7 @@ uvicorn app.main:app --host 127.0.0.1 --port 8002 --reload
 python -m app.cli --base-url http://127.0.0.1:8002 --token "$APPROVAL_TOKEN"
 ```
 
-### Imagens da TUI
+### Imagens do CLI/TUI
 
 Painel principal:
 

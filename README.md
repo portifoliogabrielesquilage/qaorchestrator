@@ -220,7 +220,7 @@ A suíte usa um modelo simulado e um banco temporário, então roda sem Ollama.
 - [x] **8**: QA Reviewer
 - [x] **9**: orquestração multiagente (LangGraph) com interdependência entre agentes (incluindo acionamento automático do Bug Investigator em falhas)
 - [x] **9b**: Project Analyst (análise com prova conferida, síntese estruturada e auditoria de suíte multi-linguagem), `qwen3:8b` padrão (`OLLAMA_TEMPERATURE=0.1`), sandbox isolado por linguagem, backend Podman com preparo automático de dependências em cache e validação/aplicação controlada de diffs (`validate-sandbox` / `apply`)
-- [ ] **10**: jobs assíncronos (✅) + CLI com TUI `Textual` (✅) + interface web fluida (stack em definição)
+- [x] **10**: jobs assíncronos + CLI com TUI `Textual` concluídos; interface web fluida permanece como evolução futura
 - [ ] **11**: memória semântica e integrações (GitHub, CI/CD)
 - [ ] Suporte a outros provedores (Anthropic, OpenAI, Gemini) além do Ollama
 

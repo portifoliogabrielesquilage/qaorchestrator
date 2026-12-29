@@ -326,7 +326,7 @@ A execução controlada (Fase 3) e o orquestrador com Quality Gate (Fase 4) fora
 | Antes da 9 | Adaptação a modelos locais de portes diferentes: interface `LLMProvider` só com Ollama, perfis por modelo, redação no envio, auditoria de provider/modelo ([plano](PLANO-MULTI-PROVIDER-LLM.md), passos 1, 2 e 5) | Etapas 1, 2 e 3 concluídas; calibração da etapa 4 adiada |
 | Antes da 9 | **Agente de análise do projeto inteiro** (linguagens, frameworks, dependências, código, documentação e testes, incluindo a auditoria da suíte existente). Ordem (19/12/2026, revista no mesmo dia): **antecipado para antes da etapa 3**, porque o usuário precisa de análise de código já; os tamanhos de leitura ficam num lugar só, com os valores do 4B, para a etapa 3 ajustar depois. A etapa 4 (calibração) passa a incluí-lo no benchmark. O modelo faz as detecções e o sistema confere a prova: cada afirmação cita arquivo e linha, conferidos no arquivo real; o que não se confirma fica marcado como "não verificado" (não é apagado). A proporção confirmada serve de medida de qualidade por modelo | Incremento 1 concluído (`772c755`); próximo: incremento 2 (Seção 11.3) |
 | 9 | Orquestração multiagente com LangGraph | **Concluída** |
-| 10 | Jobs assíncronos (concluído), **CLI com TUI (`Textual`)** e interface web fluida (stack em definição) | Em andamento |
+| 10 | Jobs assíncronos e **CLI com TUI (`Textual`)** concluídos; interface web fluida permanece como evolução futura | **Concluída** |
 | 11 | Memória semântica (ChromaDB) e integrações (GitHub, CI/CD) | Planejada |
 | — | Provedores remotos de modelo (Gemini, Anthropic, OpenAI) | Planejado, depois do escopo local ([plano](PLANO-MULTI-PROVIDER-LLM.md)) |
 

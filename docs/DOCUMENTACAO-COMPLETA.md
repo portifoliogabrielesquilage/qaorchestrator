@@ -3,7 +3,7 @@
 **Versão do aplicativo:** `0.1.0`  
 **Última atualização:** 29/12/2026  
 **Commit de referência:** `8c1bcac` + alterações locais da CLI/TUI
-**Status geral:** Fases 1 a 9 concluídas + jobs assíncronos e CLI/TUI (`Textual`) da Fase 10 (interface web fluida, Fase 11 e provedores remotos pendentes) · **306 testes coletados** (`pytest --collect-only -q`)
+**Status geral:** Fases 1 a 9 concluídas + jobs assíncronos e CLI/TUI (`Textual`) da Fase 10 (interface web fluida, Fase 11 e provedores remotos pendentes) · **309 testes coletados** (`pytest --collect-only -q`)
 
 > **Sobre este documento**  
 > Este arquivo compila e reconcilia todos os 16 documentos Markdown de `docs/` (`README.md` e `01` a `15`) com o histórico completo de commits do repositório Git (`0de90e4` → `2c36173`) e com o estado verificável do código (`app/core/config.py`, `app/storage/audit_store.py`, rotas FastAPI e suíte de testes).  
@@ -59,7 +59,7 @@ Construir um ecossistema local de agentes especializados em **Quality Assurance 
 | `RepositoryInspector` (somente leitura, allowlist, redação, Git) | `skipped_breakdown` | Implementado e validado |
 | Execução controlada de `pytest` (e `ruff`/`mypy` se instalados) | `EXR-…`, `EV-…` | Implementado e validado |
 | `QAOrchestrator` e `QualityGateEvaluator` (`qg-1` → `qg-2`, grafo **LangGraph**) | `RUN-…` | Implementado e validado |
-| `TestDesigner` (extração AST, `batch`/`per_type`, export JSON/MD) | `TD-…`, `TC-…`, `U-…` | Implementado e validado |
+| `TestDesigner` (extração por linguagem, `batch`/`per_type`, export JSON/MD) | `TD-…`, `TC-…`, `U-…` | Implementado e validado para Python, Java, C#, JavaScript/TypeScript, Go, Elixir e Ruby |
 | `AutomationEngineer` (Pytest e Playwright de endpoints, diff) | `AP-…` | Implementado e validado |
 | `BugInvestigator` (localização, trechos, `git log`, citações) | `BI-…` | Implementado e validado |
 | `SecurityTester` (regras AST, triagem, casos fixos, `qg-2`) | `SS-…`, `SF-…` | Implementado e validado |
@@ -68,7 +68,7 @@ Construir um ecossistema local de agentes especializados em **Quality Assurance 
 | Persistência SQLite (`data/qa_orchestrator.db`) | 11 tabelas | Implementado |
 | Jobs assíncronos (`app/core/jobs.py`) | `JOB-…` + SSE | Implementado: fila, progresso, polling, cancelamento e recuperação de órfãos |
 | CLI/TUI (`app/cli/`) | `python -m app.cli` | Implementado com painel, sessões, aprovações, jobs/SSE e relatórios |
-| Suíte automatizada (independente do Ollama) | **306 testes** (`testpaths = tests`) | Coletada e validada nas fases |
+| Suíte automatizada (independente do Ollama) | **309 testes** (`testpaths = tests`) | Coletada e validada nas fases |
 
 ### 1.4 Pendências e limitações conhecidas
 
@@ -79,7 +79,7 @@ Construir um ecossistema local de agentes especializados em **Quality Assurance 
 - **Ferramentas opcionais:** `ruff` e `mypy` constam na política da Fase 3, mas não estavam instalados no ambiente validado.
 - **Inspeção e Git:** detecção de frameworks baseada apenas em nomes de arquivos (ex.: FastAPI não é detectado no `collector-core-primary`, só Pytest); leitor de metadados Git da Fase 2 não lê `packed-refs`. Desde 19/12/2026 a lista de arquivos vem do próprio Git quando o projeto é um repositório (ver Seção 5.2).
 - **Redação de segredos:** baseada em padrões; formatos não previstos podem passar (mitigado por correções contínuas, ver Seção 3.2).
-- **Linguagens suportadas:** extração AST de unidades (Fase 5), regras de segurança (Fase 7b) e extração de funções (Fase 7/8) cobrem apenas código Python.
+- **Linguagens suportadas:** o Test Designer extrai unidades de Python, Java, C#, JavaScript/TypeScript, Go, Elixir e Ruby. Python usa AST; as demais linguagens usam padrões determinísticos de declarações e blocos, ainda com resolução semântica/rotas menos profunda. As regras de segurança continuam mais abrangentes em Python.
 - **Playwright:** cobre apenas endpoints (API de requisições síncrona), não interface com navegador.
 - **Desempenho em CPU:** com `qwen3:4b-instruct`, chamadas levam de ~10 s a vários minutos; revisão humana permanece obrigatória devido a alucinações/falsos alarmes ocasionais do modelo de 4B.
 - **Perfis por modelo calibrados só no 4B:** desde 23/12/2026 os limites escalam por perfil (`LLM_PROFILE`, Seção 12.5). Os fatores dos perfis `medio` e `grande` são estimativas proporcionais ao contexto, ainda não calibradas com um modelo maior (etapa 4). Essa calibração foi adiada e não bloqueia o uso do 8B.
@@ -132,7 +132,7 @@ Cliente HTTP -> FastAPI (app/main.py + app/api/*)
   |                             [aprovação humana] -> /advance -> execução -> QualityGateEvaluator (qg-2)
   |                             (opcionalmente integra security_scan_id) -> análise final -> relatório
   |
-  +-> /test-designs          -> extração AST (unidades) -> lotes/per_type -> TestDesigner (JSON Schema)
+  +-> /test-designs          -> extração por linguagem (unidades) -> lotes/per_type -> TestDesigner (JSON Schema)
   |                             -> validação determinística -> TC-… + lacunas -> SQLite -> export JSON/MD
   |
   +-> /automation-proposals  -> casos escolhidos -> TestGenerator / AutomationEngineer (1 por caso)
@@ -276,7 +276,7 @@ O sistema pode analisar contexto, planejar tarefas e produzir recomendações. A
 | Quality Gate | Determinístico (`qg-1` → `qg-2` com segurança desde a Fase 7b); o modelo apenas explica o veredito |
 | Orquestração atual | Grafo **LangGraph** (`app/orchestration/graph.py`, `StateGraph(QAOrchestrationState)`) com checkpoints em SQLite; aciona `BugInvestigator` automaticamente quando `quality_gate.verdict == "FAIL"` (`include_bug_investigation`) |
 | Planejamento de verificações | Determinístico a partir do inventário; o modelo não propõe comandos |
-| Test Designer | Unidades por AST; JSON Schema (`format` do Ollama); IDs, validação e lacunas determinísticos |
+| Test Designer | Unidades por AST (Python) ou padrões determinísticos (outras stacks); JSON Schema (`format` do Ollama); IDs, validação e lacunas determinísticos |
 | Automation Engineer | Apenas propõe diff; validação estática por AST; modelos de código prontos no prompt |
 | Security Tester | Regras determinísticas encontram, IA apenas faz triagem; casos gerados por modelos fixos |
 | QA Reviewer | Regras determinísticas decidem; modelo apenas eleva `aprovado → ajustar` ou aponta contradição com prova obrigatória; originais intactos |
@@ -419,15 +419,16 @@ A execução controlada (Fase 3) e o orquestrador com Quality Gate (Fase 4) fora
 
 ## 7. Fase 5 — Test Designer (`Concluída`)
 
-- **Objetivo:** analisar arquivos Python autorizados via AST e propor casos estruturados (positivos, negativos e de borda) com rastreabilidade até a unidade de código.
-- **Fora do escopo:** escrever/executar testes; linguagens além de Python (contadas em `unsupported_files`); requisitos vindos de texto livre.
+- **Objetivo:** analisar código autorizado e propor casos estruturados (positivos, negativos e de borda) com rastreabilidade até unidades reais do projeto.
+- **Linguagens:** Python, Java, C#, JavaScript/TypeScript, Go, Elixir e Ruby. Python usa AST; as demais stacks usam extração determinística por declarações e blocos.
 - **Fluxo:**
-  1. Extração AST (`app/test_design/units.py`): endpoints (com prefixos completos de `APIRouter`/`include_router` após `1965081`), funções públicas e métodos públicos; trecho redigido até 1.500 bytes; referência a testes existentes (apenas em `tests/`, após renomear `case_designs.py`/`case_designer.py` e configurar `testpaths = tests`); prioridade `endpoints > funções > métodos` (sem teste primeiro).
-  2. Geração em dois modos:
+  1. Extração de baseline (`app/test_design/units.py`): endpoints Python com prefixos completos de `APIRouter`/`include_router`, funções e métodos públicos; nas demais linguagens, funções/métodos públicos por padrões; trecho redigido até 1.500 bytes; referência a testes existentes; prioridade `endpoints > funções > métodos` (sem teste primeiro).
+  2. Descoberta opcional pelo modelo (`discover_units: true`, padrão): o modelo recebe os arquivos redigidos e sugere arquivo, símbolo, tipo e linhas; o filtro determinístico confirma o candidato contra o baseline, descarta símbolos inventados/linhas incompatíveis e só então atribui `U-*`. Se a resposta falhar, o baseline determinístico é usado como fallback.
+  3. Geração em dois modos:
      - `batch` (padrão): lotes de até 3 unidades / ~3.000 bytes, até 2.000 tokens de resposta; se JSON vier truncado, aproveita casos completos (`batch_warnings`, status `partial`).
      - `per_type`: 1 chamada por unidade e tipo (`positivo`, `negativo`, `borda`), até 1.200 tokens, exigindo `minItems: 1` no JSON Schema (`max_cases_per_type` 1–4, padrão 2); registro em `generation_calls`.
-  3. Validação determinística (`app/test_design/service.py`): descarta `unit_id` desconhecido, tipo inválido, título/resultado vazio, sem passos, duplicados e excesso por unidade.
-  4. Numeração `TC-001…`, cobertura por unidade, lacunas (`gaps`), gravação em `test_designs` e exportação JSON/Markdown.
+  4. Validação determinística (`app/test_design/service.py`): descarta `unit_id` desconhecido, tipo inválido, título/resultado vazio, sem passos, duplicados e excesso por unidade.
+  5. Numeração `TC-001…`, cobertura por unidade, lacunas (`gaps`), gravação em `test_designs` e exportação JSON/Markdown.
 - **Contrato do caso (`TC-…`):** `id`, `unit_id`, `title`, `type` (`positivo`/`negativo`/`borda` ou `seguranca` na Fase 7b), `priority` (`alta`/`media`/`baixa`), `preconditions`, `steps`, `test_data`, `expected_result`, `status` (sempre `proposto, não executado`), `trace` (`file`, `symbol`, `route`, `line_start`, `line_end`). `source_note` explicita que comportamentos são inferidos do código.
 - **Status do desenho:** `completed`, `partial`, `failed` ou `extracted` (`generate: false`).
 - **Validações reais (15/12/2026) em `app/core/metrics.py`:**
@@ -670,7 +671,7 @@ O resultado: dois riscos "Alta" (injeção de SQL agrupando 7 pontos; tokens nos
 - **Cruzamento testes × unidades** (extração por AST da Fase 5, no escopo `paths`; os testes são sempre os do projeto inteiro): **rota chamada por teste** (algum teste faz a requisição, casando método e caminho com o prefixo do router), **só mencionada** (o nome aparece num arquivo de teste, o que não prova verificação) e **sem nenhuma referência**.
 - **Saída:** `test_audit` no registro (resumo, problemas por teste, listas completas) e constatações já verificadas, com `source: "regra"`, a prova sendo a própria linha do arquivo. Elas são agregadas por regra e arquivo, os scripts sem teste juntos e "sem referência" limitado aos 10 arquivos mais relevantes (rotas primeiro), para não afogar a síntese. A entrada da síntese e "Limites desta análise" recebem a linha-resumo da auditoria; o relatório ganha a seção "Auditoria da suíte de testes (regras, sem modelo)".
 - **Validação real (`collector-core-primary`):** só as regras, no projeto inteiro: 92 testes em 25 arquivos; 5 arquivos `test_*.py` na raiz sem nenhum teste (scripts soltos); 3 testes só com verificações fracas (`assert mock.called`, `assert isinstance(limit, int)`, conferidos no código); 86 de 100 rotas sem nenhuma referência nos testes (só as 5 do SICONFI são chamadas). O primeiro rascunho acusava como rota inexistente um teste que simula a API externa do Portal da Transparência, o que motivou a regra da URL absoluta. Análise completa `PA-43750bcd915c` (escopo de 4 arquivos, 19,8 min): 40 constatações, 87,5% verificadas, 4 da auditoria; síntese com 0 avisos, e a seção "Testes" passou de "nenhum teste lido" a 4 itens corretos (verificações fracas, scripts sem teste, `POST /login` e `GET /me` sem teste). Primeira vez que o 4B usou "a confirmar". Variação entre rodadas: desta vez a leitura não registrou o token nos cabeçalhos do `auth.py`, que as duas rodadas anteriores tinham registrado (assunto para a calibração da etapa 4).
-- **Limites e suporte multi-linguagem:** `suite_audit.py` audita também **Java** (`.java`), **C#** (`.cs`), **JavaScript/TypeScript** (`.js`, `.jsx`, `.ts`, `.tsx`), **Elixir** (`.ex`, `.exs`) e **Ruby** (`.rb`) para regras `skipped`, `no-assertion`, `sleep`, `swallowed-exception` e arquivos de teste vazios. O cruzamento com unidades/rotas permanece exclusivo para Python; referência não é cobertura de linhas.
+- **Limites e suporte multi-linguagem:** `suite_audit.py` audita também **Java** (`.java`), **C#** (`.cs`), **JavaScript/TypeScript** (`.js`, `.jsx`, `.ts`, `.tsx`), **Elixir** (`.ex`, `.exs`) e **Ruby** (`.rb`) para regras `skipped`, `no-assertion`, `sleep`, `swallowed-exception` e arquivos de teste vazios. O `TestDesigner` também extrai unidades de Go e das demais stacks por padrões; no `suite_audit`, o cruzamento detalhado com rotas permanece exclusivo para Python e referências não equivalem a cobertura de linhas.
 
 ### 11.5 Ajustes menores observados (não bloqueiam)
 
@@ -748,7 +749,7 @@ python -m app.cli --base-url http://127.0.0.1:8002 --token "$APPROVAL_TOKEN"
 | Execuções | `POST /executions/requests/{id}/approve`, `.../reject`, `.../run` | `approve`/`reject`: `X-Approval-Token` (`403`/`503`); `run`: `409`/`429` |
 | Evidências | `GET /evidences/{id}`, `POST /executions/analyze` | `EV-…` + `execution_facts` + citações |
 | Sessões QA | `POST /qa-runs`, `GET /qa-runs`, `GET /qa-runs/{id}`, `POST /qa-runs/{id}/advance`, `GET /qa-runs/{id}/report` | Aceita `security_scan_id`, `verifications`, `include_*_analysis`, `include_bug_investigation` |
-| Test Designer | `POST /test-designs`, `GET /test-designs`, `GET /test-designs/{id}`, `GET /test-designs/{id}/export?format=markdown\|json` | `generate: false`, `paths`, `max_units`, `mode: "batch"\|"per_type"` |
+| Test Designer | `POST /test-designs`, `GET /test-designs`, `GET /test-designs/{id}`, `GET /test-designs/{id}/export?format=markdown\|json` | `generate: false`, `discover_units`, `paths`, `max_units`, `mode: "batch"\|"per_type"`; com `discover_units: true`, o modelo seleciona unidades e o filtro determinístico confirma os símbolos |
 | Automação | `POST /automation-proposals`, `GET /automation-proposals`, `GET /automation-proposals/{id}`, `GET /automation-proposals/{id}/diff`, `POST /automation-proposals/{id}/validate-sandbox`, `POST /automation-proposals/{id}/apply` | `framework: "pytest"\|"playwright"`, `validate-sandbox` testa no sandbox; `apply` exige `X-Approval-Token` |
 | Investigação | `POST /bug-investigations`, `GET /bug-investigations`, `GET /bug-investigations/{id}`, `GET /bug-investigations/{id}/report` | `422` sem campo de relato; `BI-…` |
 | Segurança | `POST /security-scans`, `GET /security-scans`, `GET /security-scans/{id}`, `GET /security-scans/{id}/report`, `POST /security-scans/{id}/findings/{fid}/dismiss` | `triage`, `max_triage`, `generate_cases`; `dismiss` exige token |
@@ -777,7 +778,7 @@ curl http://127.0.0.1:8002/qa-runs/RUN-…/report
 
 # Test Designer e Automation Engineer -> diff
 curl -X POST http://127.0.0.1:8002/test-designs -H "Content-Type: application/json" \
-  -d '{"repository_path":"/home/esquilage/qa_orchestrator","requested_by":"voce","paths":["app/core/metrics.py"],"max_units":3,"mode":"per_type"}'
+  -d '{"repository_path":"/home/esquilage/qa_orchestrator","requested_by":"voce","paths":["app/core/metrics.py"],"max_units":3,"discover_units":true,"mode":"per_type"}'
 curl -X POST http://127.0.0.1:8002/automation-proposals -H "Content-Type: application/json" \
   -d '{"design_id":"TD-…","case_ids":["TC-005"],"requested_by":"voce"}'
 curl -s http://127.0.0.1:8002/automation-proposals/AP-…/diff > /tmp/proposta.diff
@@ -852,6 +853,7 @@ Os limites de cada agente continuam no próprio agente, calibrados para o `qwen3
 | 33 | `77a2ac7` | `2026-12-29` | Lucas | **Preparo automático de dependências em cache no Podman para todas as stacks**: `compute_manifest_hash`, caches persistentes por stack (`/cache/m2`, `/cache/gradle`, `/cache/pip` + `/cache/venv`, `/cache/npm` + `/cache/node_modules`, `/cache/gomod`/`/cache/gocache`, `/cache/bundle`, `/cache/mix`/`/cache/hex`/`/cache/deps`, `/cache/nuget`), etapa de preparo com rede opcional e execução offline (`--network=none`), `sandbox_deps` em `evidences`, novas variáveis `EXECUTION_PODMAN_*` e remoção de symlinks do host no modo Podman. *(293 testes)* | `main` |
 | 34 | `8c1bcac` | `2026-12-29` | Lucas | **Fase 10 (base): jobs assíncronos com SQLite, progresso e SSE**: `JobStore`, `JobManager` (`app/core/jobs.py`), recuperação de jobs órfãos no `lifespan`, endpoints `GET /jobs`, `GET /jobs/{id}`, `GET /jobs/{id}/events` (SSE), `POST /jobs/{id}/cancel`, `?async=true` (`202 Accepted`) em `/qa-runs`, `/qa-runs/{id}/advance`, `/project-analyses`, `/bug-investigations`, `/security-scans`, `/test-designs`, `/automation-proposals`, `/validate-sandbox` e `/reviews`, e callbacks `on_progress` no `QAOrchestrator` e `ProjectAnalyst`. *(298 testes)* | `main` |
 | 35 | _este commit_ | `2026-12-29` | Lucas | **Fase 10: CLI com TUI (`Textual`)**: `app/cli/` (`client.py`, `tui.py`, `main.py`, `__main__.py`), subcomandos `tui`/`status`/`jobs`/`runs`, 5 abas (Painel, Sessões QA, Aprovações, Jobs com SSE ao vivo, Relatórios `PA-*`/`BI-*`/`SS-*`/`AP-*` com `validate-sandbox` e `apply`), dica/botão de `ProjectAnalyst` em `INCONCLUSIVE` e dependência `textual` em `requirements.txt`. *(306 testes coletados)* | `main` |
+| 36 | _este commit_ | `2026-12-29` | Lucas | **Test Designer multi-linguagem e descoberta híbrida**: extração de unidades em Python, Java, C#, JavaScript/TypeScript, Go, Elixir e Ruby; `discover_units` solicita seleção semântica ao modelo e confirma arquivo, símbolo e linhas com filtro determinístico; fallback para baseline, testes e documentação atualizados. *(309 testes coletados)* | `main` |
 
 ### 13.2 Marcos cronológicos pré-commit inicial (conforme `docs/08-changelog.md`)
 

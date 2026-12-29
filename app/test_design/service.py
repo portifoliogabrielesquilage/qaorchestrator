@@ -10,9 +10,22 @@ from app.core.audit import AuditLog
 from app.core.llm import LLMError, current_profile, describe_llm, get_llm_provider
 from app.repositories.inspector import RepositoryInspector
 from app.storage.audit_store import TestDesignStore
-from app.test_design.units import CodeUnit, batch_units, extract_units
+from app.test_design.units import CodeUnit, ExtractionResult, batch_units, discover_units_with_model, extract_units
 
 CASE_STATUS = "proposto, não executado"
+
+
+def _limit_extraction(extraction: ExtractionResult, max_units: int) -> ExtractionResult:
+    units = extraction.units[:max_units]
+    for index, unit in enumerate(units, start=1):
+        unit.id = f"U-{index:03d}"
+    return ExtractionResult(
+        units=units,
+        total_units_found=extraction.total_units_found,
+        files_analyzed=extraction.files_analyzed,
+        files_skipped=extraction.files_skipped,
+        unsupported_files=extraction.unsupported_files,
+    )
 
 
 class DesignerUnavailableError(RuntimeError):
@@ -201,10 +214,12 @@ class TestDesignService:
         request_id: str,
         mode: str = "batch",
         max_cases_per_type: int = 2,
+        discover_units: bool = True,
     ) -> dict[str, Any]:
         started = perf_counter()
         extraction = extract_units(
-            self.inspector, repository_path, paths=paths, max_units=max_units,
+            self.inspector, repository_path, paths=paths,
+            max_units=max(500, max_units) if discover_units and generate else max_units,
             include_private=include_private,
         )
         root = str(self.inspector.validate_path(repository_path))
@@ -233,8 +248,32 @@ class TestDesignService:
             ]
         call_limit = max_cases_per_type if mode == "per_type" else max_cases_per_unit
 
+        unit_discovery = "deterministic"
         if calls and not await get_llm_provider().health_check():
             raise DesignerUnavailableError("Ollama não está disponível.")
+
+        if calls and discover_units:
+            try:
+                extraction, unit_discovery = await discover_units_with_model(
+                    self.inspector, repository_path, extraction, paths, max_units
+                )
+                calls = []
+                if mode == "per_type":
+                    calls = [([unit], case_type) for unit in extraction.units for case_type in CASE_TYPES]
+                else:
+                    profile = current_profile()
+                    calls = [
+                        (batch, None)
+                        for batch in batch_units(
+                            extraction.units,
+                            max_batch_bytes=profile.input(3_000),
+                            max_per_batch=profile.batch(3),
+                        )
+                    ]
+            except (LLMError, ValueError) as error:
+                unit_discovery = f"fallback: {error}"
+            if unit_discovery != "modelo-filtrado":
+                extraction = _limit_extraction(extraction, max_units)
 
         for number, (call_units, case_type) in enumerate(calls, start=1):
             unit_ids = [u.id for u in call_units]
@@ -312,6 +351,7 @@ class TestDesignService:
                 "generate": generate,
                 "mode": mode,
                 "max_cases_per_type": max_cases_per_type if mode == "per_type" else None,
+                "discover_units": discover_units,
             },
             "source_note": (
                 "Comportamentos inferidos do código; não são requisitos confirmados. "
@@ -322,6 +362,7 @@ class TestDesignService:
                 "units_found": extraction.total_units_found,
                 "units_selected": len(extraction.units),
                 "mode": mode,
+                "unit_discovery": unit_discovery,
                 "batches": len(calls),
                 "cases": len(cases),
                 "rejected_cases": len(rejected),

@@ -43,6 +43,8 @@ class TestDesignCreate(BaseModel):
     # resposta de até 1.200 tokens; mais lento, força negativos e de borda.
     mode: Literal["batch", "per_type"] = "batch"
     max_cases_per_type: int = Field(default=2, ge=1, le=4)
+    # Pede ao modelo a seleção semântica e filtra os símbolos contra o código real.
+    discover_units: bool = True
 
 
 @router.post("/test-designs", status_code=status.HTTP_201_CREATED)
@@ -72,6 +74,7 @@ async def create_test_design(
                 request_id=request_id,
                 mode=body.mode,
                 max_cases_per_type=body.max_cases_per_type,
+                discover_units=body.discover_units,
             ),
             requested_by=body.requested_by,
             repository_path=str(root),
@@ -95,6 +98,7 @@ async def create_test_design(
             request_id=request_id,
             mode=body.mode,
             max_cases_per_type=body.max_cases_per_type,
+            discover_units=body.discover_units,
         )
     except RepositoryAccessError as error:
         metrics.finish(started_at, success=False)

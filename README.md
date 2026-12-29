@@ -10,7 +10,7 @@ padrão utiliza o `qwen3:8b` (`OLLAMA_TEMPERATURE=0.1`), podendo ser ajustado
 para modelos menores como `qwen3:4b-instruct` em CPU com pouca memória. Nenhum
 código sai da sua máquina.
 
-> Status: **Fases 1 a 9 concluídas + jobs assíncronos e CLI/TUI da Fase 10** (incluindo Bug Investigator, Security Tester, QA Reviewer, Project Analyst e orquestração LangGraph), com **306 testes automatizados** coletados.
+> Status: **Fases 1 a 9 concluídas + jobs assíncronos e CLI/TUI da Fase 10** (incluindo Bug Investigator, Security Tester, QA Reviewer, Project Analyst e orquestração LangGraph), com **309 testes automatizados** coletados.
 > Projeto em desenvolvimento ativo.
 
 ---
@@ -44,7 +44,7 @@ princípio oposto:
 | **Execução controlada** | Roda comandos de teste aprovados em sandbox isolado por linguagem (cópia temporária do repo + caches isolados + `setrlimit`) e guarda a saída como evidência em SQLite |
 | **QA Orchestrator** | Sessão de QA completa em grafo **LangGraph**: inspeção → plano → aprovação → execução (com `.venv` do projeto alvo) → Quality Gate → investigação automática de falhas (`Bug Investigator`) |
 | **Project Analyst** | Análise do projeto inteiro ou de um escopo com citações verificadas, síntese estruturada e auditoria determinística de suíte multi-linguagem |
-| **Test Designer** | Casos de teste estruturados (JSON Schema) a partir do código, com cobertura e lacunas; exporta JSON e Markdown |
+| **Test Designer** | O modelo seleciona unidades reais e um filtro determinístico confirma arquivos, símbolos e linhas antes de gerar casos estruturados (JSON Schema), com cobertura e lacunas; exporta JSON e Markdown |
 | **Automation Engineer** | Converte casos escolhidos por você em testes Pytest ou Playwright, com validação estática, entregues como diff |
 | **Bug Investigator** | A partir de uma falha relatada (descrição, saída de teste com pré-filtragem de ruído, log), localiza o código, consulta o Git e propõe hipóteses de causa raiz com citações verificadas |
 | **QA Reviewer** | Revisa testes gerados, casos, investigações e análises de segurança contra o código (regras + modelo), com veredito por item e versão corrigida |
@@ -253,7 +253,7 @@ está em [docs/DOCUMENTACAO-COMPLETA.md](docs/DOCUMENTACAO-COMPLETA.md).
 - Com modelos locais em CPU (`4B` ou `8B`), chamadas analíticas mais longas
   podem levar de dezenas de segundos a vários minutos, e a revisão humana
   continua sendo parte obrigatória do fluxo.
-- A extração de unidades testáveis cobre apenas código Python.
+- A extração de unidades do Test Designer cobre Python, Java, C#, JavaScript/TypeScript, Go, Elixir e Ruby; fora do Python, a identificação de funções e métodos usa padrões determinísticos e é menos semântica.
 - Testes Playwright cobrem endpoints (API de requisições), não interface com
   navegador.
 
@@ -271,10 +271,10 @@ está em [docs/DOCUMENTACAO-COMPLETA.md](docs/DOCUMENTACAO-COMPLETA.md).
    `CommandExecutionPolicy` e `VerificationPlanner` para outras linguagens
    (`mvn test`, `gradle test`, `npm test`, `dotnet test`, `mix test`, `rspec`)
    e suportar ambientes `pyenv`/Poetry/Conda além de `.venv`/`venv` na raiz.
-4. **Cobertura multi-linguagem além da auditoria de suíte:** levar o cruzamento
-   testes × unidades/rotas, `TestDesigner`, `AutomationEngineer` e regras do
-   `SecurityTester` (hoje restritos a AST Python) para Java, C#, JS/TS, Elixir e
-   Ruby.
+4. **Cobertura multi-linguagem além da extração inicial:** aprofundar a
+   resolução de classes, rotas, assinaturas e referências de testes nas
+   linguagens não-Python e levar essa informação ao `AutomationEngineer` e às
+   regras do `SecurityTester`.
 5. **Execução em containers Podman para todas as stacks:** o detector de
    runtime (`runtime.py`), o preparo automático de dependências em cache por
    manifesto (Java Maven/Gradle, Python, Node, Go, Ruby, Elixir e C#), a

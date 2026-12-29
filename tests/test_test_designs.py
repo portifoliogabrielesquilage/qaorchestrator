@@ -1,6 +1,6 @@
 import json
 from pathlib import Path
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, Mock, patch
 
 import pytest
 from httpx import ASGITransport, AsyncClient
@@ -9,7 +9,7 @@ from app.main import app, repository_inspector
 from app.repositories.inspector import RepositoryInspector
 from app.test_design.export import to_markdown
 from app.test_design.service import BatchParseError, coverage, validate_cases
-from app.test_design.units import batch_units, extract_units
+from app.test_design.units import batch_units, discover_units_with_model, extract_units
 
 SOURCE = '''
 from fastapi import FastAPI
@@ -96,6 +96,65 @@ def test_extract_units_respects_paths_and_limit(repo: Path) -> None:
     assert len(limited.units) == 2 and limited.total_units_found == 4
     with pytest.raises(ValueError):
         extract_units(RepositoryInspector([repo]), str(repo), paths=["../fora"])
+
+
+def test_extract_units_supports_project_languages(tmp_path: Path) -> None:
+    files = {
+        "src/OrderService.java": "public class OrderService {\n  public String findOrder(String id) { return id; }\n}\n",
+        "src/OrderService.cs": "public class OrderService {\n  public async Task<string> FindOrder(string id) { return id; }\n}\n",
+        "src/orders.ts": "export function findOrder(id: string): string { return id; }\n",
+        "src/orders.js": "export const findOrder = (id) => { return id; };\n",
+        "src/orders.go": "package orders\nfunc FindOrder(id string) string { return id }\n",
+        "src/orders.ex": "defmodule Orders do\n  def find_order(id) do\n    id\n  end\nend\n",
+        "src/orders.rb": "class Orders\n  def find_order(id)\n    id\n  end\nend\n",
+        "tests/OrderServiceTest.java": "class OrderServiceTest { @Test void findOrder() {} }\n",
+        "tests/orders_test.go": "package orders\nfunc TestFindOrder(t *testing.T) {}\n",
+        "tests/orders_test.exs": "defmodule OrdersTest do\n  test \"find\" do\n  end\nend\n",
+        "spec/orders_spec.rb": "describe Orders do\n  it 'finds' do\n  end\nend\n",
+    }
+    for relative, content in files.items():
+        path = tmp_path / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(content, encoding="utf-8")
+
+    inspector = RepositoryInspector([tmp_path])
+    result = extract_units(inspector, str(tmp_path), max_units=20)
+    found = {(unit.language, unit.symbol) for unit in result.units}
+
+    assert {language for language, _ in found} == {
+        "Java", "C#", "TypeScript", "JavaScript", "Go", "Elixir", "Ruby"
+    }
+    assert {symbol for _, symbol in found} >= {
+        "findOrder", "FindOrder", "find_order"
+    }
+    assert result.unsupported_files == 0
+    assert any("tests/OrderServiceTest.java" in refs for unit in result.units for refs in [unit.existing_test_references])
+
+
+@pytest.mark.asyncio
+async def test_model_unit_discovery_accepts_only_deterministically_confirmed_units(repo: Path) -> None:
+    baseline = extract_units(RepositoryInspector([repo]), str(repo), max_units=10)
+    provider = Mock()
+    provider.chat = AsyncMock(
+        return_value=json.dumps(
+            {
+                "units": [
+                    {"file": "pkg/core.py", "symbol": "soma", "kind": "function", "line_start": 17, "line_end": 18},
+                    {"file": "pkg/core.py", "symbol": "inventada", "kind": "function", "line_start": 1, "line_end": 2},
+                    {"file": "pkg/outro.py", "symbol": "multiplica", "kind": "function", "line_start": 1, "line_end": 99},
+                ]
+            }
+        )
+    )
+    with patch("app.test_design.units.get_llm_provider", return_value=provider):
+        filtered, status = await discover_units_with_model(
+            RepositoryInspector([repo]), str(repo), baseline, None, max_units=10
+        )
+
+    assert status == "modelo-filtrado"
+    assert [unit.symbol for unit in filtered.units] == ["soma", "multiplica"]
+    assert [unit.id for unit in filtered.units] == ["U-001", "U-002"]
+    provider.chat.assert_awaited_once()
 
 
 def test_batch_units_respects_size_and_count(repo: Path) -> None:
@@ -201,7 +260,7 @@ async def test_create_design_end_to_end_with_exports(repo: Path) -> None:
         async with client() as c:
             created = await c.post(
                 "/test-designs",
-                json={"repository_path": str(repo), "requested_by": "ana", "max_units": 4},
+                json={"repository_path": str(repo), "requested_by": "ana", "max_units": 4, "discover_units": False},
             )
             body = created.json()
             fetched = await c.get(f"/test-designs/{body['id']}")
@@ -227,6 +286,40 @@ async def test_create_design_end_to_end_with_exports(repo: Path) -> None:
 
 
 @pytest.mark.asyncio
+async def test_create_design_can_use_model_discovery_with_rule_filter(repo: Path) -> None:
+    def model(**kwargs) -> str:
+        if "units" in kwargs["response_schema"]["properties"]:
+            return json.dumps(
+                {
+                    "units": [
+                        {"file": "pkg/core.py", "symbol": "soma", "kind": "function", "line_start": 17, "line_end": 18},
+                        {"file": "pkg/core.py", "symbol": "inventada", "kind": "function", "line_start": 1, "line_end": 2},
+                    ]
+                }
+            )
+        return fake_model(**kwargs)
+
+    with (
+        patch("app.core.llm.llm_provider.health_check", new_callable=AsyncMock) as check,
+        patch("app.core.llm.llm_provider.chat", new_callable=AsyncMock) as chat,
+    ):
+        check.return_value = True
+        chat.side_effect = model
+        async with client() as c:
+            response = await c.post(
+                "/test-designs",
+                json={"repository_path": str(repo), "requested_by": "ana", "max_units": 1},
+            )
+
+    body = response.json()
+    assert response.status_code == 201
+    assert body["options"]["discover_units"] is True
+    assert body["summary"]["unit_discovery"] == "modelo-filtrado"
+    assert [unit["symbol"] for unit in body["units"]] == ["soma"]
+    assert chat.await_count == 2
+
+
+@pytest.mark.asyncio
 async def test_partial_design_when_a_batch_fails(repo: Path) -> None:
     responses = iter(['{"cases": [', None])
 
@@ -244,7 +337,7 @@ async def test_partial_design_when_a_batch_fails(repo: Path) -> None:
             body = (
                 await c.post(
                     "/test-designs",
-                    json={"repository_path": str(repo), "requested_by": "ana", "max_units": 4},
+                    json={"repository_path": str(repo), "requested_by": "ana", "max_units": 4, "discover_units": False},
                 )
             ).json()
 
@@ -261,7 +354,7 @@ async def test_extract_only_does_not_call_model(repo: Path) -> None:
             body = (
                 await c.post(
                     "/test-designs",
-                    json={"repository_path": str(repo), "requested_by": "ana", "generate": False},
+                    json={"repository_path": str(repo), "requested_by": "ana", "generate": False, "discover_units": False},
                 )
             ).json()
 
@@ -335,7 +428,7 @@ async def test_truncated_batch_is_partial_with_warning(repo: Path) -> None:
             body = (
                 await c.post(
                     "/test-designs",
-                    json={"repository_path": str(repo), "requested_by": "ana", "paths": ["pkg/outro.py"]},
+                    json={"repository_path": str(repo), "requested_by": "ana", "paths": ["pkg/outro.py"], "discover_units": False},
                 )
             ).json()
             md = (await c.get(f"/test-designs/{body['id']}/export")).text
@@ -378,7 +471,7 @@ async def test_per_type_mode_makes_one_call_per_unit_and_type(repo: Path) -> Non
             body = (
                 await c.post(
                     "/test-designs",
-                    json={"repository_path": str(repo), "requested_by": "ana", "max_units": 2, "mode": "per_type"},
+                    json={"repository_path": str(repo), "requested_by": "ana", "max_units": 2, "mode": "per_type", "discover_units": False},
                 )
             ).json()
 
@@ -425,7 +518,7 @@ async def test_duplicates_across_calls_are_removed(repo: Path) -> None:
             body = (
                 await c.post(
                     "/test-designs",
-                    json={"repository_path": str(repo), "requested_by": "ana", "max_units": 1, "mode": "per_type"},
+                    json={"repository_path": str(repo), "requested_by": "ana", "max_units": 1, "mode": "per_type", "discover_units": False},
                 )
             ).json()
 

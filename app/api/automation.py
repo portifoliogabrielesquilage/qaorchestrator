@@ -3,11 +3,12 @@
 import uuid
 from typing import Any, Literal
 
-from fastapi import APIRouter, Header, HTTPException, Response, status
-from fastapi.responses import PlainTextResponse
+from fastapi import APIRouter, Header, HTTPException, Query, Response, status
+from fastapi.responses import JSONResponse, PlainTextResponse
 from pydantic import BaseModel, Field, model_validator
 
 from app.api import executions
+from app.api import jobs as jobs_api
 from app.api.executions import ApprovalDecision, _require_approval_token
 from app.automation.apply import (
     ProposalConflictError,
@@ -50,12 +51,36 @@ class AutomationProposalCreate(BaseModel):
 
 
 @router.post("/automation-proposals", status_code=status.HTTP_201_CREATED)
-async def create_automation_proposal(body: AutomationProposalCreate, response: Response) -> dict[str, Any]:
+async def create_automation_proposal(
+    body: AutomationProposalCreate,
+    response: Response,
+    async_mode: bool = Query(default=False, alias="async"),
+) -> Any:
     request_id = str(uuid.uuid4())
     response.headers["X-Request-ID"] = request_id
+    svc = _service()
+    if async_mode:
+        job = jobs_api._manager().submit(
+            "automation_proposal",
+            lambda _p: svc.create(
+                design_id=body.design_id,
+                case_ids=body.case_ids,
+                framework=body.framework,
+                base_url=body.base_url,
+                requested_by=body.requested_by,
+                request_id=request_id,
+            ),
+            requested_by=body.requested_by,
+            request_id=request_id,
+        )
+        return JSONResponse(
+            status_code=status.HTTP_202_ACCEPTED,
+            content=job,
+            headers={"Location": f"/jobs/{job['id']}", "X-Request-ID": request_id},
+        )
     started_at = metrics.start()
     try:
-        proposal = await _service().create(
+        proposal = await svc.create(
             design_id=body.design_id,
             case_ids=body.case_ids,
             framework=body.framework,
@@ -107,7 +132,11 @@ async def get_automation_diff(proposal_id: str) -> PlainTextResponse:
 
 
 @router.post("/automation-proposals/{proposal_id}/validate-sandbox")
-async def validate_automation_in_sandbox(proposal_id: str, response: Response) -> dict[str, Any]:
+async def validate_automation_in_sandbox(
+    proposal_id: str,
+    response: Response,
+    async_mode: bool = Query(default=False, alias="async"),
+) -> Any:
     request_id = str(uuid.uuid4())
     response.headers["X-Request-ID"] = request_id
     proposal = _service().store.get_proposal(proposal_id)
@@ -116,6 +145,26 @@ async def validate_automation_in_sandbox(proposal_id: str, response: Response) -
     approvals = executions.approval_service
     if approvals is None:
         raise HTTPException(status_code=503, detail="Serviço de execução não inicializado.")
+    if async_mode:
+        job = jobs_api._manager().submit(
+            "validate_sandbox",
+            lambda _p: validate_proposal_in_sandbox(
+                proposal,
+                _service().inspector,
+                approvals.policy,
+                approvals.executor,
+                request_id,
+            ),
+            requested_by=proposal.get("requested_by"),
+            repository_path=proposal.get("repository_path"),
+            request_id=request_id,
+            target_id=proposal_id,
+        )
+        return JSONResponse(
+            status_code=status.HTTP_202_ACCEPTED,
+            content=job,
+            headers={"Location": f"/jobs/{job['id']}", "X-Request-ID": request_id},
+        )
     try:
         return await validate_proposal_in_sandbox(
             proposal,

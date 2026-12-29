@@ -4,8 +4,10 @@ import uuid
 from typing import Any, Literal
 
 from fastapi import APIRouter, HTTPException, Query, Response, status
-from fastapi.responses import PlainTextResponse
+from fastapi.responses import JSONResponse, PlainTextResponse
 from pydantic import BaseModel, Field
+
+from app.api import jobs as jobs_api
 
 from app.core.metrics import metrics
 from app.repositories.inspector import RepositoryAccessError
@@ -44,12 +46,45 @@ class TestDesignCreate(BaseModel):
 
 
 @router.post("/test-designs", status_code=status.HTTP_201_CREATED)
-async def create_test_design(body: TestDesignCreate, response: Response) -> dict[str, Any]:
+async def create_test_design(
+    body: TestDesignCreate,
+    response: Response,
+    async_mode: bool = Query(default=False, alias="async"),
+) -> Any:
     request_id = str(uuid.uuid4())
     response.headers["X-Request-ID"] = request_id
+    svc = _service()
+    if async_mode:
+        try:
+            root = svc.inspector.validate_path(body.repository_path)
+        except RepositoryAccessError as error:
+            raise HTTPException(status_code=403, detail=str(error)) from error
+        job = jobs_api._manager().submit(
+            "test_design",
+            lambda _p: svc.create(
+                repository_path=body.repository_path,
+                requested_by=body.requested_by,
+                paths=body.paths,
+                max_units=body.max_units,
+                max_cases_per_unit=body.max_cases_per_unit,
+                include_private=body.include_private,
+                generate=body.generate,
+                request_id=request_id,
+                mode=body.mode,
+                max_cases_per_type=body.max_cases_per_type,
+            ),
+            requested_by=body.requested_by,
+            repository_path=str(root),
+            request_id=request_id,
+        )
+        return JSONResponse(
+            status_code=status.HTTP_202_ACCEPTED,
+            content=job,
+            headers={"Location": f"/jobs/{job['id']}", "X-Request-ID": request_id},
+        )
     started_at = metrics.start()
     try:
-        design = await _service().create(
+        design = await svc.create(
             repository_path=body.repository_path,
             requested_by=body.requested_by,
             paths=body.paths,

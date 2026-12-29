@@ -322,9 +322,12 @@ class ProjectAnalysisService:
         request_id: str | None,
         synthesize: bool = True,
         audit_tests: bool = True,
+        on_progress: Any = None,
     ) -> dict[str, Any]:
         started = perf_counter()
         root = self.inspector.validate_path(repository_path)
+        if on_progress:
+            on_progress("inventory", message="Inspecionando repositório.")
         inventory = self.inspector.inspect(str(root), max_files=MAX_INVENTORY_FILES)
         scope = select_scope([f.path for f in inventory.files], paths)
         limits = self.limits
@@ -343,13 +346,21 @@ class ProjectAnalysisService:
         warnings: list[str] = []
         analyzed: set[int] = set()
         consecutive_errors = 0
-        for chunk in to_analyze:
+        total_chunks = len(to_analyze)
+        for pos, chunk in enumerate(to_analyze, start=1):
             if consecutive_errors >= MAX_CONSECUTIVE_ERRORS:
                 warnings.append(
                     f"Análise interrompida após {MAX_CONSECUTIVE_ERRORS} pedaços seguidos com erro; "
                     "os restantes não foram lidos."
                 )
                 break
+            if on_progress:
+                on_progress(
+                    "chunk",
+                    current=pos,
+                    total=total_chunks,
+                    message=f"Analisando pedaço {pos}/{total_chunks}.",
+                )
             try:
                 raw = await project_analyst.analyze_chunk(
                     chunk_text=chunk.render(), files=chunk.files, max_findings=max_findings
@@ -386,6 +397,8 @@ class ProjectAnalysisService:
 
         test_audit: dict[str, Any] | None = None
         if audit_tests:
+            if on_progress:
+                on_progress("audit_tests", message="Executando auditoria determinística da suíte de testes.")
             # Sem modelo e em segundos: regras sobre os testes existentes e cruzamento com o código.
             try:
                 suite = audit_test_suite(self.inspector, str(root), paths)
@@ -451,6 +464,8 @@ class ProjectAnalysisService:
             "duration_seconds": round(perf_counter() - started, 3),
         }
         if synthesize and analyzed:
+            if on_progress:
+                on_progress("synthesis", message="Consolidando síntese final.")
             try:
                 synthesis = await run_synthesis(analysis, self.synthesis_limits)
             except (LLMError, ValueError) as error:

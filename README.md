@@ -10,7 +10,7 @@ padrão utiliza o `qwen3:8b` (`OLLAMA_TEMPERATURE=0.1`), podendo ser ajustado
 para modelos menores como `qwen3:4b-instruct` em CPU com pouca memória. Nenhum
 código sai da sua máquina.
 
-> Status: **Fases 1 a 9 concluídas** (incluindo Bug Investigator, Security Tester, QA Reviewer, Project Analyst e orquestração LangGraph), com **293 testes automatizados** passando.
+> Status: **Fases 1 a 9 concluídas + jobs assíncronos da Fase 10** (incluindo Bug Investigator, Security Tester, QA Reviewer, Project Analyst e orquestração LangGraph), com **298 testes automatizados** passando.
 > Projeto em desenvolvimento ativo.
 
 ---
@@ -120,6 +120,7 @@ Mais exemplos, incluindo Test Designer e Automation Engineer, estão em
 | Investigação | `POST /bug-investigations`, `GET /bug-investigations/{id}/report` |
 | Revisão | `POST /reviews`, `GET /reviews/{id}/report`, `GET /reviews/{id}/diff` |
 | Segurança | `POST /security-scans`, `GET /security-scans/{id}/report`, `POST /security-scans/{id}/findings/{fid}/dismiss` |
+| Jobs assíncronos | `GET /jobs`, `GET /jobs/{id}`, `GET /jobs/{id}/events` (SSE), `POST /jobs/{id}/cancel` (`?async=true` nos `POST` pesados retorna `202`) |
 
 ## Estrutura
 
@@ -162,7 +163,7 @@ A suíte usa um modelo simulado e um banco temporário, então roda sem Ollama.
 - [x] **8**: QA Reviewer
 - [x] **9**: orquestração multiagente (LangGraph) com interdependência entre agentes (incluindo acionamento automático do Bug Investigator em falhas)
 - [x] **9b**: Project Analyst (análise com prova conferida, síntese estruturada e auditoria de suíte multi-linguagem), `qwen3:8b` padrão (`OLLAMA_TEMPERATURE=0.1`), sandbox isolado por linguagem, backend Podman com preparo automático de dependências em cache e validação/aplicação controlada de diffs (`validate-sandbox` / `apply`)
-- [ ] **10**: jobs assíncronos + interface web amigável
+- [ ] **10**: jobs assíncronos (✅ concluído) + interface web amigável (próximo)
 - [ ] **11**: memória semântica e integrações (GitHub, CI/CD)
 - [ ] Suporte a outros provedores (Anthropic, OpenAI, Gemini) além do Ollama
 

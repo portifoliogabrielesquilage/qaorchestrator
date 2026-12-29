@@ -2,10 +2,11 @@
 
 from typing import Any
 
-from fastapi import APIRouter, HTTPException, status
-from fastapi.responses import PlainTextResponse
+from fastapi import APIRouter, HTTPException, Query, status
+from fastapi.responses import JSONResponse, PlainTextResponse
 from pydantic import BaseModel, Field
 
+from app.api import jobs as jobs_api
 from app.core.audit import current_request_id
 from app.core.llm import LLMError
 from app.core.metrics import metrics
@@ -46,15 +47,46 @@ class ProjectAnalysisSynthesisRequest(BaseModel):
 
 
 @router.post("/project-analyses", status_code=status.HTTP_201_CREATED)
-async def create_project_analysis(body: ProjectAnalysisCreate) -> dict[str, Any]:
+async def create_project_analysis(
+    body: ProjectAnalysisCreate,
+    async_mode: bool = Query(default=False, alias="async"),
+) -> Any:
+    svc = _service()
+    request_id = current_request_id()
+    if async_mode:
+        try:
+            root = svc.inspector.validate_path(body.repository_path)
+        except RepositoryAccessError as error:
+            raise HTTPException(status_code=403, detail=str(error)) from error
+        job = jobs_api._manager().submit(
+            "project_analysis",
+            lambda on_progress: svc.create(
+                repository_path=body.repository_path,
+                requested_by=body.requested_by,
+                paths=body.paths,
+                max_chunks=body.max_chunks,
+                request_id=request_id,
+                synthesize=body.synthesize,
+                audit_tests=body.audit_tests,
+                on_progress=on_progress,
+            ),
+            requested_by=body.requested_by,
+            repository_path=str(root),
+            request_id=request_id,
+        )
+        return JSONResponse(
+            status_code=status.HTTP_202_ACCEPTED,
+            content=job,
+            headers={"Location": f"/jobs/{job['id']}"},
+        )
     started_at = metrics.start()
     try:
-        analysis = await _service().create(
+        analysis = await svc.create(
             repository_path=body.repository_path,
             requested_by=body.requested_by,
             paths=body.paths,
             max_chunks=body.max_chunks,
-            request_id=current_request_id(),
+            request_id=request_id,
             synthesize=body.synthesize,
             audit_tests=body.audit_tests,
         )

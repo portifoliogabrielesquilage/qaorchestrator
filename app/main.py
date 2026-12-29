@@ -1,3 +1,4 @@
+from contextlib import asynccontextmanager
 import logging
 import json
 import uuid
@@ -9,6 +10,7 @@ from pydantic import BaseModel, Field
 
 from app.agents.qa_analyst import qa_analyst
 from app.api import executions as executions_api
+from app.api import jobs as jobs_api
 from app.api import project_analyses as project_analyses_api
 from app.api import runs as runs_api
 from app.api import automation as automation_api
@@ -25,6 +27,7 @@ from app.execution.container import (
     build_approval_service,
     build_automation_service,
     build_bug_investigation_service,
+    build_job_manager,
     build_orchestrator,
     build_review_service,
     build_security_scan_service,
@@ -43,13 +46,23 @@ logging.basicConfig(level=logging.INFO)
 repository_inspector = RepositoryInspector()
 
 
+@asynccontextmanager
+async def _lifespan(_: FastAPI):
+    if jobs_api.manager is not None:
+        jobs_api.manager.recover_orphans()
+    yield
+
+
 app = FastAPI(
     title=settings.APP_NAME,
     version=settings.APP_VERSION,
     description="Ecossistema local de agentes especializados em Quality Assurance.",
+    lifespan=_lifespan,
 )
 app.add_middleware(RequestIdMiddleware)
 executions_api.approval_service = build_approval_service(repository_inspector)
+jobs_api.manager = build_job_manager(executions_api.approval_service)
+app.include_router(jobs_api.router)
 runs_api.orchestrator = build_orchestrator(executions_api.approval_service)
 app.include_router(executions_api.router)
 case_designs_api.service = build_test_design_service(executions_api.approval_service)

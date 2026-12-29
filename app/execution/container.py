@@ -2,6 +2,7 @@
 
 from app.core.audit import audit_log
 from app.core.config import settings
+from app.core.jobs import JobManager
 from app.execution.approvals import ApprovalService
 from app.execution.executor import CommandExecutor, ExecutionLimits
 from app.execution.policy import CommandExecutionPolicy
@@ -18,6 +19,7 @@ from app.storage.audit_store import (
     ProjectAnalysisStore,
     AutomationProposalStore,
     BugInvestigationStore,
+    JobStore,
     QARunStore,
     ReviewStore,
     SecurityScanStore,
@@ -116,5 +118,12 @@ def build_project_analysis_service(approvals: ApprovalService) -> ProjectAnalysi
     return ProjectAnalysisService(
         store=ProjectAnalysisStore(approvals.store.db_path),
         inspector=approvals.inspector,
+        audit=audit_log,
+    )
+
+
+def build_job_manager(approvals: ApprovalService) -> JobManager:
+    return JobManager(
+        store=JobStore(approvals.store.db_path),
         audit=audit_log,
     )

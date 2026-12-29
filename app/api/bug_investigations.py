@@ -3,10 +3,11 @@
 import uuid
 from typing import Any
 
-from fastapi import APIRouter, HTTPException, Response, status
-from fastapi.responses import PlainTextResponse
+from fastapi import APIRouter, HTTPException, Query, Response, status
+from fastapi.responses import JSONResponse, PlainTextResponse
 from pydantic import BaseModel, Field, model_validator
 
+from app.api import jobs as jobs_api
 from app.core.metrics import metrics
 from app.core.llm import LLMError
 from app.investigation.service import BugInvestigationService, InvestigatorUnavailableError
@@ -40,12 +41,41 @@ class BugInvestigationCreate(BaseModel):
 
 
 @router.post("/bug-investigations", status_code=status.HTTP_201_CREATED)
-async def create_bug_investigation(body: BugInvestigationCreate, response: Response) -> dict[str, Any]:
+async def create_bug_investigation(
+    body: BugInvestigationCreate,
+    response: Response,
+    async_mode: bool = Query(default=False, alias="async"),
+) -> Any:
     request_id = str(uuid.uuid4())
     response.headers["X-Request-ID"] = request_id
+    svc = _service()
+    if async_mode:
+        try:
+            root = svc.inspector.validate_path(body.repository_path)
+        except RepositoryAccessError as error:
+            raise HTTPException(status_code=403, detail=str(error)) from error
+        job = jobs_api._manager().submit(
+            "bug_investigation",
+            lambda _p: svc.create(
+                repository_path=body.repository_path,
+                requested_by=body.requested_by,
+                description=body.description,
+                test_output=body.test_output,
+                logs=body.logs,
+                request_id=request_id,
+            ),
+            requested_by=body.requested_by,
+            repository_path=str(root),
+            request_id=request_id,
+        )
+        return JSONResponse(
+            status_code=status.HTTP_202_ACCEPTED,
+            content=job,
+            headers={"Location": f"/jobs/{job['id']}", "X-Request-ID": request_id},
+        )
     started_at = metrics.start()
     try:
-        investigation = await _service().create(
+        investigation = await svc.create(
             repository_path=body.repository_path,
             requested_by=body.requested_by,
             description=body.description,

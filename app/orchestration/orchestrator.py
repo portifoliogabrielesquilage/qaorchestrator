@@ -12,8 +12,14 @@ as que um humano aprovou com o X-Approval-Token.
 """
 
 import asyncio
+import contextvars
 import json
+from collections.abc import Callable
 from typing import Any
+
+_progress_var: contextvars.ContextVar[Callable[..., None] | None] = contextvars.ContextVar(
+    "qa_run_progress", default=None
+)
 
 from app.agents.qa_analyst import qa_analyst
 from app.core.audit import AuditLog
@@ -111,15 +117,30 @@ class QAOrchestrator:
             raise RunNotFoundError(f"Sessão '{run_id}' não encontrada.")
         return run
 
-    async def advance(self, run_id: str, request_id: str) -> dict[str, Any]:
+    def _emit_progress(self, step: str, message: str = "") -> None:
+        callback = _progress_var.get()
+        if callback is not None:
+            callback(step, message=message)
+
+    async def advance(
+        self,
+        run_id: str,
+        request_id: str,
+        *,
+        on_progress: Callable[..., None] | None = None,
+    ) -> dict[str, Any]:
         """Avança a sessão até um estado terminal ou até precisar de ação humana."""
         self.get(run_id)
         lock = self._locks.setdefault(run_id, asyncio.Lock())
         async with lock:
-            await self._graph.ainvoke(
-                {"run_id": run_id, "request_id": request_id},
-                config={"recursion_limit": len(TERMINAL_STATES) + 16},
-            )
+            token = _progress_var.set(on_progress)
+            try:
+                await self._graph.ainvoke(
+                    {"run_id": run_id, "request_id": request_id},
+                    config={"recursion_limit": len(TERMINAL_STATES) + 16},
+                )
+            finally:
+                _progress_var.reset(token)
             return self.get(run_id)
 
     def report(self, run_id: str) -> dict[str, Any]:

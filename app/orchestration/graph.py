@@ -39,6 +39,7 @@ def build_qa_graph(orchestrator: "QAOrchestrator"):
         run = orchestrator.get(state["run_id"])
         if run["state"] != name:
             return {"halted": False}
+        orchestrator._emit_progress(name, f"Executando etapa '{name}'.")
         handler = getattr(orchestrator, f"_step_{name}")
         return {"halted": not await handler(run, state["request_id"])}
 

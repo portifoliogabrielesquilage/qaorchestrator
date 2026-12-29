@@ -813,3 +813,149 @@ class ProjectAnalysisStore(AuditStore):
             {k: p.get(k) for k in ("id", "created_at", "repository_path", "paths", "requested_by", "status", "summary")}
             for p in (json.loads(row["payload"]) for row in rows)
         ]
+
+
+JOB_SCHEMA = """
+CREATE TABLE IF NOT EXISTS jobs (
+    id TEXT PRIMARY KEY,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    started_at TEXT,
+    finished_at TEXT,
+    kind TEXT NOT NULL,
+    status TEXT NOT NULL,
+    requested_by TEXT,
+    repository_path TEXT,
+    request_id TEXT,
+    target_id TEXT,
+    progress TEXT NOT NULL DEFAULT '{}',
+    result TEXT,
+    error TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_jobs_status ON jobs(status);
+CREATE INDEX IF NOT EXISTS idx_jobs_kind ON jobs(kind);
+"""
+
+_JSON_JOB_FIELDS = ("progress", "result")
+_UPDATABLE_JOB_FIELDS = {
+    "status",
+    "started_at",
+    "finished_at",
+    "target_id",
+    "progress",
+    "result",
+    "error",
+}
+
+
+class JobStore(AuditStore):
+    """Persistência de jobs assíncronos no mesmo banco SQLite da auditoria."""
+
+    def __init__(self, db_path: str | Path) -> None:
+        super().__init__(db_path)
+        with self._connect() as connection:
+            connection.executescript(JOB_SCHEMA)
+
+    def create_job(
+        self,
+        *,
+        kind: str,
+        requested_by: str | None = None,
+        repository_path: str | None = None,
+        request_id: str | None = None,
+        target_id: str | None = None,
+        progress: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        job_id = f"JOB-{uuid.uuid4().hex[:12]}"
+        now = utc_now()
+        with self._connect() as connection:
+            connection.execute(
+                """
+                INSERT INTO jobs (
+                    id, created_at, updated_at, kind, status,
+                    requested_by, repository_path, request_id, target_id, progress
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    job_id,
+                    now,
+                    now,
+                    kind,
+                    "queued",
+                    requested_by,
+                    repository_path,
+                    request_id,
+                    target_id,
+                    json.dumps(progress or {}, ensure_ascii=False),
+                ),
+            )
+        job = self.get_job(job_id)
+        assert job is not None
+        return job
+
+    def update_job(self, job_id: str, **fields: Any) -> dict[str, Any] | None:
+        invalid = set(fields) - _UPDATABLE_JOB_FIELDS
+        if invalid:
+            raise ValueError(f"Campos de job inválidos: {sorted(invalid)}")
+        if not fields:
+            return self.get_job(job_id)
+        updates = dict(fields)
+        updates["updated_at"] = utc_now()
+        for name in _JSON_JOB_FIELDS:
+            if name in updates and updates[name] is not None:
+                updates[name] = json.dumps(updates[name], ensure_ascii=False, default=str)
+        assignments = ", ".join(f"{name} = :{name}" for name in updates)
+        updates["job_id"] = job_id
+        with self._connect() as connection:
+            connection.execute(f"UPDATE jobs SET {assignments} WHERE id = :job_id", updates)
+        return self.get_job(job_id)
+
+    def get_job(self, job_id: str) -> dict[str, Any] | None:
+        with self._connect() as connection:
+            row = connection.execute("SELECT * FROM jobs WHERE id = ?", (job_id,)).fetchone()
+        return self._decode_job(row) if row else None
+
+    def list_jobs(
+        self,
+        *,
+        status: str | None = None,
+        kind: str | None = None,
+        limit: int = 100,
+    ) -> list[dict[str, Any]]:
+        clauses: list[str] = []
+        params: list[Any] = []
+        if status:
+            clauses.append("status = ?")
+            params.append(status)
+        if kind:
+            clauses.append("kind = ?")
+            params.append(kind)
+        where = f" WHERE {' AND '.join(clauses)}" if clauses else ""
+        with self._connect() as connection:
+            rows = connection.execute(
+                f"SELECT * FROM jobs{where} ORDER BY created_at DESC LIMIT ?",
+                (*params, limit),
+            ).fetchall()
+        return [self._decode_job(row) for row in rows]
+
+    def recover_orphans(self, reason: str = "servidor reiniciado") -> int:
+        now = utc_now()
+        with self._connect() as connection:
+            cursor = connection.execute(
+                """
+                UPDATE jobs
+                SET status = 'failed', finished_at = ?, updated_at = ?, error = ?
+                WHERE status IN ('queued', 'running')
+                """,
+                (now, now, reason),
+            )
+        return cursor.rowcount
+
+    @staticmethod
+    def _decode_job(row: sqlite3.Row) -> dict[str, Any]:
+        data = dict(row)
+        for name in _JSON_JOB_FIELDS:
+            raw = data.get(name)
+            data[name] = json.loads(raw) if raw is not None else ({} if name == "progress" else None)
+        return data

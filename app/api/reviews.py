@@ -3,9 +3,11 @@
 import uuid
 from typing import Any
 
-from fastapi import APIRouter, HTTPException, Response, status
-from fastapi.responses import PlainTextResponse
+from fastapi import APIRouter, HTTPException, Query, Response, status
+from fastapi.responses import JSONResponse, PlainTextResponse
 from pydantic import BaseModel, Field
+
+from app.api import jobs as jobs_api
 
 from app.core.metrics import metrics
 from app.repositories.inspector import RepositoryAccessError
@@ -33,12 +35,36 @@ class ReviewCreate(BaseModel):
 
 
 @router.post("/reviews", status_code=status.HTTP_201_CREATED)
-async def create_review(body: ReviewCreate, response: Response) -> dict[str, Any]:
+async def create_review(
+    body: ReviewCreate,
+    response: Response,
+    async_mode: bool = Query(default=False, alias="async"),
+) -> Any:
     request_id = str(uuid.uuid4())
     response.headers["X-Request-ID"] = request_id
+    svc = _service()
+    if async_mode:
+        job = jobs_api._manager().submit(
+            "review",
+            lambda _p: svc.create(
+                target_id=body.target_id,
+                requested_by=body.requested_by,
+                use_model=body.use_model,
+                suggest_fixes=body.suggest_fixes,
+                request_id=request_id,
+            ),
+            requested_by=body.requested_by,
+            request_id=request_id,
+            target_id=body.target_id,
+        )
+        return JSONResponse(
+            status_code=status.HTTP_202_ACCEPTED,
+            content=job,
+            headers={"Location": f"/jobs/{job['id']}", "X-Request-ID": request_id},
+        )
     started_at = metrics.start()
     try:
-        review = await _service().create(
+        review = await svc.create(
             target_id=body.target_id,
             requested_by=body.requested_by,
             use_model=body.use_model,

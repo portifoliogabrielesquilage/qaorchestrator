@@ -3,9 +3,11 @@
 import uuid
 from typing import Any
 
-from fastapi import APIRouter, HTTPException, Response, status
+from fastapi import APIRouter, HTTPException, Query, Response, status
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
+from app.api import jobs as jobs_api
 from app.execution.executor import ExecutorBusyError
 from app.orchestration.orchestrator import (
     TERMINAL_STATES,
@@ -91,7 +93,11 @@ def _view(run: dict[str, Any]) -> QARunView:
 
 
 @router.post("/qa-runs", response_model=QARunView, status_code=status.HTTP_201_CREATED)
-async def create_qa_run(body: QARunCreate, response: Response) -> QARunView:
+async def create_qa_run(
+    body: QARunCreate,
+    response: Response,
+    async_mode: bool = Query(default=False, alias="async"),
+) -> QARunView | JSONResponse:
     request_id = str(uuid.uuid4())
     response.headers["X-Request-ID"] = request_id
     service = _orchestrator()
@@ -117,6 +123,20 @@ async def create_qa_run(body: QARunCreate, response: Response) -> QARunView:
         raise HTTPException(status_code=403, detail=str(error)) from error
     except SecurityScanLinkError as error:
         raise HTTPException(status_code=400, detail=str(error)) from error
+    if async_mode:
+        job = jobs_api._manager().submit(
+            "qa_run",
+            lambda on_progress: service.advance(run["id"], request_id, on_progress=on_progress),
+            requested_by=body.requested_by,
+            repository_path=run["repository_path"],
+            request_id=request_id,
+            target_id=run["id"],
+        )
+        return JSONResponse(
+            status_code=status.HTTP_202_ACCEPTED,
+            content=job,
+            headers={"Location": f"/jobs/{job['id']}", "X-Request-ID": request_id},
+        )
     try:
         run = await service.advance(run["id"], request_id)
     except ExecutorBusyError as error:
@@ -138,11 +158,34 @@ async def get_qa_run(run_id: str) -> QARunView:
 
 
 @router.post("/qa-runs/{run_id}/advance", response_model=QARunView)
-async def advance_qa_run(run_id: str, response: Response) -> QARunView:
+async def advance_qa_run(
+    run_id: str,
+    response: Response,
+    async_mode: bool = Query(default=False, alias="async"),
+) -> QARunView | JSONResponse:
     request_id = str(uuid.uuid4())
     response.headers["X-Request-ID"] = request_id
+    service = _orchestrator()
     try:
-        return _view(await _orchestrator().advance(run_id, request_id))
+        run = service.get(run_id)
+    except RunNotFoundError as error:
+        raise HTTPException(status_code=404, detail=str(error)) from error
+    if async_mode:
+        job = jobs_api._manager().submit(
+            "qa_run_advance",
+            lambda on_progress: service.advance(run_id, request_id, on_progress=on_progress),
+            requested_by=run.get("requested_by"),
+            repository_path=run.get("repository_path"),
+            request_id=request_id,
+            target_id=run_id,
+        )
+        return JSONResponse(
+            status_code=status.HTTP_202_ACCEPTED,
+            content=job,
+            headers={"Location": f"/jobs/{job['id']}", "X-Request-ID": request_id},
+        )
+    try:
+        return _view(await service.advance(run_id, request_id))
     except RunNotFoundError as error:
         raise HTTPException(status_code=404, detail=str(error)) from error
     except RunStateError as error:

@@ -42,6 +42,29 @@ def test_format_run_detail_highlights_inconclusive_and_bug_investigation() -> No
     assert "BI-1" in text
 
 
+def test_tui_applies_sse_progress_to_jobs_cache() -> None:
+    tui = QAOrchestratorApp(make_client())
+    tui._jobs_cache = [
+        {
+            "id": "JOB-1",
+            "kind": "project_analysis",
+            "status": "running",
+            "progress": {"step": "analyze", "current": 4, "total": 12},
+        }
+    ]
+    with patch.object(tui, "_render_jobs_table") as render:
+        tui._apply_job_event(
+            {
+                "id": "JOB-1",
+                "status": "running",
+                "progress": {"step": "analyze", "current": 6, "total": 12},
+            }
+        )
+
+    assert tui._jobs_cache[0]["progress"]["current"] == 6
+    render.assert_called_once_with()
+
+
 @pytest.mark.asyncio
 async def test_client_sends_query_body_and_approval_token() -> None:
     requests: list[httpx.Request] = []

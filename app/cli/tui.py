@@ -241,14 +241,17 @@ class QAOrchestratorApp(App[None]):
             table.add_row(req["id"], req["status"], cmd, req.get("repository_path", ""), key=req["id"])
 
     async def _refresh_jobs(self) -> None:
-        table = self.query_one("#tbl-jobs", DataTable)
         try:
             jobs = await self.client.list_jobs()
         except QAClientError:
             return
         self._jobs_cache = jobs
+        self._render_jobs_table()
+
+    def _render_jobs_table(self) -> None:
+        table = self.query_one("#tbl-jobs", DataTable)
         table.clear()
-        for job in jobs:
+        for job in self._jobs_cache:
             prog = job.get("progress") or {}
             prog_txt = prog.get("step", "—")
             if prog.get("current") is not None and prog.get("total"):
@@ -256,6 +259,18 @@ class QAOrchestratorApp(App[None]):
             table.add_row(
                 job["id"], job["kind"], job["status"], prog_txt, job.get("target_id") or "—", key=job["id"]
             )
+
+    def _apply_job_event(self, event: dict[str, Any]) -> None:
+        """Atualiza o cache e a tabela com o snapshot recebido pelo SSE."""
+        job_id = event.get("id")
+        if not job_id:
+            return
+        cached = next((job for job in self._jobs_cache if job.get("id") == job_id), None)
+        if cached is None:
+            self._jobs_cache.insert(0, event.copy())
+        else:
+            cached.update(event)
+        self._render_jobs_table()
 
     async def _refresh_reports(self) -> None:
         table = self.query_one("#tbl-reports", DataTable)
@@ -299,6 +314,7 @@ class QAOrchestratorApp(App[None]):
                 async for event in self.client.stream_job_events(job_id):
                     if event.get("heartbeat"):
                         continue
+                    self._apply_job_event(event)
                     prog = event.get("progress") or {}
                     extra = f" ({prog['current']}/{prog['total']})" if prog.get("total") else ""
                     lines.append(

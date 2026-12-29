@@ -176,8 +176,10 @@ class JobManager:
         self._record_audit(cancelled, "cancelled")
         return cancelled
 
-    async def subscribe(self, job_id: str) -> AsyncIterator[dict[str, Any]]:
-        """Emite o estado atual e todas as atualizações até um estado terminal."""
+    async def subscribe(
+        self, job_id: str, *, heartbeat_seconds: float | None = None
+    ) -> AsyncIterator[dict[str, Any]]:
+        """Emite estado, atualizações e heartbeats opcionais até um estado terminal."""
         current = self.get(job_id)
         queue: asyncio.Queue[dict[str, Any]] = asyncio.Queue(maxsize=100)
         self._subscribers.setdefault(job_id, []).append(queue)
@@ -186,7 +188,19 @@ class JobManager:
             if current["status"] in TERMINAL_JOB_STATUSES:
                 return
             while True:
-                event = await queue.get()
+                if heartbeat_seconds is None:
+                    event = await queue.get()
+                else:
+                    try:
+                        event = await asyncio.wait_for(queue.get(), timeout=heartbeat_seconds)
+                    except asyncio.TimeoutError:
+                        yield {
+                            **current,
+                            "heartbeat": True,
+                            "progress": current.get("progress") or {},
+                        }
+                        continue
+                current = event
                 yield event
                 if event["status"] in TERMINAL_JOB_STATUSES:
                     return

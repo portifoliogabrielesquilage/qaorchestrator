@@ -194,7 +194,7 @@ Atalhos na TUI: `1` Painel · `2` Sessões QA · `3` Aprovações · `4` Jobs (S
 | Investigação | `POST /bug-investigations`, `GET /bug-investigations/{id}/report` |
 | Revisão | `POST /reviews`, `GET /reviews/{id}/report`, `GET /reviews/{id}/diff` |
 | Segurança | `POST /security-scans`, `GET /security-scans/{id}/report`, `POST /security-scans/{id}/findings/{fid}/dismiss` |
-| Jobs assíncronos | `GET /jobs`, `GET /jobs/{id}`, `GET /jobs/{id}/events` (SSE), `POST /jobs/{id}/cancel` (`?async=true` nos `POST` pesados retorna `202`) |
+| Jobs assíncronos | `GET /jobs`, `GET /jobs/{id}`, `GET /jobs/{id}/events` (SSE com heartbeat a cada 15s), `POST /jobs/{id}/cancel` (`?async=true` nos `POST` pesados retorna `202`) |
 
 ## Estrutura
 

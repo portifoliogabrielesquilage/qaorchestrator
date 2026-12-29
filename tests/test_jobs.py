@@ -62,6 +62,21 @@ async def test_job_manager_tracks_progress_and_sse(tmp_path: Path) -> None:
 
 
 @pytest.mark.asyncio
+async def test_job_manager_emits_sse_heartbeat_during_idle_period(tmp_path: Path) -> None:
+    manager = JobManager(JobStore(tmp_path / "jobs.db"))
+
+    async def slow_work(_on_progress):
+        await asyncio.sleep(0.03)
+        return {"id": "PA-heartbeat"}
+
+    job = manager.submit("project_analysis", slow_work)
+    events = [event async for event in manager.subscribe(job["id"], heartbeat_seconds=0.005)]
+
+    assert any(event.get("heartbeat") for event in events)
+    assert events[-1]["status"] == "completed"
+
+
+@pytest.mark.asyncio
 async def test_job_manager_cancel_and_failure_redaction(tmp_path: Path) -> None:
     manager = JobManager(JobStore(tmp_path / "jobs.db"))
 

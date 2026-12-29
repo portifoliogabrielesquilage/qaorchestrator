@@ -10,6 +10,7 @@ from fastapi.responses import StreamingResponse
 from app.core.jobs import JobManager, JobNotFoundError, JobStateError
 
 router = APIRouter(tags=["jobs assíncronos"])
+SSE_HEARTBEAT_SECONDS = 15.0
 
 # Definido em app.main ao montar a aplicação.
 manager: JobManager | None = None
@@ -57,7 +58,7 @@ async def job_events(job_id: str) -> StreamingResponse:
         raise HTTPException(status_code=404, detail=str(error)) from error
 
     async def stream() -> AsyncIterator[str]:
-        async for event in svc.subscribe(job_id):
+        async for event in svc.subscribe(job_id, heartbeat_seconds=SSE_HEARTBEAT_SECONDS):
             payload = json.dumps(event, ensure_ascii=False, default=str)
             yield f"event: job\ndata: {payload}\n\n"
 

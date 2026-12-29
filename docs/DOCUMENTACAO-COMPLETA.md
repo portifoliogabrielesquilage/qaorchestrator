@@ -755,7 +755,7 @@ python -m app.cli --base-url http://127.0.0.1:8002 --token "$APPROVAL_TOKEN"
 | Segurança | `POST /security-scans`, `GET /security-scans`, `GET /security-scans/{id}`, `GET /security-scans/{id}/report`, `POST /security-scans/{id}/findings/{fid}/dismiss` | `triage`, `max_triage`, `generate_cases`; `dismiss` exige token |
 | Revisão | `POST /reviews`, `GET /reviews`, `GET /reviews/{id}`, `GET /reviews/{id}/report`, `GET /reviews/{id}/diff` | `target_id` (`AP-`/`TD-`/`BI-`/`SS-`), `use_model`, `suggest_fixes` |
 | Análise do projeto | `POST /project-analyses`, `POST /project-analyses/{id}/synthesis`, `GET /project-analyses`, `GET /project-analyses/{id}`, `GET /project-analyses/{id}/report` | `paths` (escopo relativo à raiz; vazio = projeto inteiro), `max_chunks` (1–300, padrão 12), `synthesize` (padrão `true`), `audit_tests` (padrão `true`) |
-| Jobs assíncronos | `GET /jobs`, `GET /jobs/{id}`, `GET /jobs/{id}/events`, `POST /jobs/{id}/cancel` | SSE em `/events`; `?async=true` nos `POST` pesados retorna `202 Accepted` com `Location: /jobs/{id}` |
+| Jobs assíncronos | `GET /jobs`, `GET /jobs/{id}`, `GET /jobs/{id}/events`, `POST /jobs/{id}/cancel` | SSE em `/events` com heartbeat a cada 15s para evitar timeouts durante períodos sem progresso; `?async=true` nos `POST` pesados retorna `202 Accepted` com `Location: /jobs/{id}` |
 
 ### 12.4 Exemplos rápidos de uso (`curl`)
 

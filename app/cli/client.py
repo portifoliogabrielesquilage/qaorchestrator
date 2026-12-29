@@ -29,7 +29,7 @@ class QAClient:
         self.timeout = timeout
         self._transport = transport
 
-    def _http(self, *, timeout: float | None = None) -> httpx.AsyncClient:
+    def _http(self, *, timeout: float | httpx.Timeout | None = None) -> httpx.AsyncClient:
         return httpx.AsyncClient(
             base_url=self.base_url,
             timeout=timeout if timeout is not None else self.timeout,
@@ -173,8 +173,18 @@ class QAClient:
 
     async def stream_job_events(self, job_id: str) -> AsyncIterator[dict[str, Any]]:
         try:
-            async with self._http(timeout=None) as client:
-                async with client.stream("GET", f"/jobs/{job_id}/events") as response:
+            stream_timeout = httpx.Timeout(
+                connect=self.timeout,
+                read=None,
+                write=self.timeout,
+                pool=self.timeout,
+            )
+            async with self._http(timeout=stream_timeout) as client:
+                async with client.stream(
+                    "GET",
+                    f"/jobs/{job_id}/events",
+                    headers={"Accept": "text/event-stream"},
+                ) as response:
                     if response.status_code >= 400:
                         raise QAClientError(
                             f"Falha ao assinar eventos de {job_id}.",

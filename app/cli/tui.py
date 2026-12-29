@@ -297,6 +297,8 @@ class QAOrchestratorApp(App[None]):
             lines: list[str] = []
             try:
                 async for event in self.client.stream_job_events(job_id):
+                    if event.get("heartbeat"):
+                        continue
                     prog = event.get("progress") or {}
                     extra = f" ({prog['current']}/{prog['total']})" if prog.get("total") else ""
                     lines.append(
